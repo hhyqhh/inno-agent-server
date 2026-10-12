@@ -865,8 +865,8 @@ async function recordJobRunSession(sessionId: string, req?: HttpReq): Promise<vo
  *
  * Two passes, both guarded by `_pendingAutoTopics`:
  * 1. First pass: no topic recorded yet and ≥2 messages (the first exchange).
- *    Persist the user's first-message preview immediately so the UI never
- *    shows a model-generated placeholder or a session-file id.
+ *    Ask the model for a useful title as soon as the first reply is available;
+ *    fall back to the user's first-message preview if generation fails.
  * 2. Upgrade pass: the existing preview is auto-generated (never a manual
  *    rename), hasn't been upgraded yet, and the conversation has grown to
  *    TOPIC_UPGRADE_MESSAGE_THRESHOLD messages — generate a richer summary

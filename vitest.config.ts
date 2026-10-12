@@ -8,6 +8,23 @@ export default defineConfig({
 		exclude: ["**/node_modules/**", "**/*.integration.test.ts", "runtime/**", "workspace/**"],
 		// Component tests (*.test.tsx) render real DOM; pure store/util tests
 		// (*.test.ts) stay in the faster node environment.
-		environmentMatchGlobs: [["apps/inno-agent/web/src/**/*.test.tsx", "jsdom"]],
+		projects: [
+			{
+				extends: true,
+				test: {
+					name: "node",
+					include: ["apps/inno-agent/src/**/*.test.ts", "apps/inno-agent/web/src/**/*.test.ts"],
+					environment: "node",
+				},
+			},
+			{
+				extends: true,
+				test: {
+					name: "web",
+					include: ["apps/inno-agent/web/src/**/*.test.tsx"],
+					environment: "jsdom",
+				},
+			},
+		],
 	},
 });

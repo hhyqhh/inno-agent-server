@@ -2,9 +2,19 @@ import { PanelLeftOpen, PanelRightClose, PanelRightOpen } from "lucide-react";
 
 interface PanelTogglesProps {
 	showWorkspaceControl: boolean;
+	showSidebarControl: boolean;
+	showNewChatControl: boolean;
+	showChatHeader: boolean;
+	isDesktopWindow: boolean;
 	sidebarCollapsed: boolean;
+	newChatLabel: string;
+	sidebarExpandLabel: string;
+	sidebarCollapseLabel: string;
 	workspaceCollapsed: boolean;
 	onToggleSidebar: () => void;
+	onNewChat: () => void;
+	onNavigateBack: () => void;
+	onNavigateForward: () => void;
 	onToggleWorkspace: () => void;
 }
 
@@ -19,37 +29,80 @@ interface PanelTogglesProps {
  */
 export function PanelToggles({
 	showWorkspaceControl,
+	showSidebarControl,
+	showNewChatControl,
+	showChatHeader,
+	isDesktopWindow,
 	sidebarCollapsed,
+	newChatLabel,
+	sidebarExpandLabel,
+	sidebarCollapseLabel,
 	workspaceCollapsed,
 	onToggleSidebar,
+	onNewChat,
+	onNavigateBack,
+	onNavigateForward,
 	onToggleWorkspace,
 }: PanelTogglesProps) {
 	return (
-		<div className="inno-window-chrome" aria-label="窗口工具栏">
-			{sidebarCollapsed ? (
+		<div className={`inno-window-chrome${showNewChatControl ? " has-new-chat-control" : ""}`} aria-label="窗口工具栏">
+			{isDesktopWindow && showChatHeader ? (
+				<>
+					<div className="inno-window-chrome-chat-header" ref={onHeaderHostChange} />
+					<div className="inno-window-chrome-divider" aria-hidden="true" />
+				</>
+			) : null}
+			{showNavigationControls || showSidebarToggle ? (
 				<div className="inno-window-chrome-bar">
-					<button
-						type="button"
-						className="inno-window-chrome-button"
-						title="展开侧栏"
-						aria-label="展开侧栏"
-						onClick={onToggleSidebar}
-					>
-						<PanelLeftOpen size={15} />
-					</button>
+					{showNavigationControls ? (
+						<>
+							<Tooltip label={backLabel} side="bottom">
+								<button type="button" className="inno-window-chrome-button" aria-label={backLabel} disabled={!canNavigateBack} onClick={onNavigateBack}>
+									<ArrowLeft size={15} />
+								</button>
+							</Tooltip>
+							<Tooltip label={forwardLabel} side="bottom">
+								<button type="button" className="inno-window-chrome-button" aria-label={forwardLabel} disabled={!canNavigateForward} onClick={onNavigateForward}>
+									<ArrowRight size={15} />
+								</button>
+							</Tooltip>
+						</>
+					) : null}
+					{showSidebarToggle ? (
+						<Tooltip label={sidebarCollapsed ? sidebarExpandLabel : sidebarCollapseLabel} side="bottom">
+							<button
+								type="button"
+								className="inno-window-chrome-button"
+								aria-label={sidebarCollapsed ? sidebarExpandLabel : sidebarCollapseLabel}
+								aria-controls="session-sidebar"
+								aria-expanded={!sidebarCollapsed}
+								onClick={onToggleSidebar}
+							>
+								{sidebarCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
+							</button>
+						</Tooltip>
+					) : null}
+					{showNewChatControl ? (
+						<Tooltip label={newChatLabel} side="bottom">
+							<button type="button" className="inno-window-chrome-button" aria-label={newChatLabel} onClick={onNewChat}>
+								<SquarePen size={15} />
+							</button>
+						</Tooltip>
+					) : null}
 				</div>
 			) : null}
 			{showWorkspaceControl ? (
-				<button
-					type="button"
-					className="inno-window-chrome-button inno-window-chrome-workspace-button"
-					title={workspaceCollapsed ? "打开工作区" : "收起工作区"}
-					aria-label={workspaceCollapsed ? "打开工作区" : "收起工作区"}
-					aria-pressed={!workspaceCollapsed}
-					onClick={onToggleWorkspace}
-				>
-					{workspaceCollapsed ? <PanelRightOpen size={15} /> : <PanelRightClose size={15} />}
-				</button>
+				<Tooltip label={workspaceCollapsed ? workspaceOpenLabel : workspaceCollapseLabel} side="bottom">
+					<button
+						type="button"
+						className="inno-window-chrome-button inno-window-chrome-workspace-button"
+						aria-label={workspaceCollapsed ? workspaceOpenLabel : workspaceCollapseLabel}
+						aria-pressed={!workspaceCollapsed}
+						onClick={onToggleWorkspace}
+					>
+						{workspaceCollapsed ? <PanelRightOpen size={15} /> : <PanelRightClose size={15} />}
+					</button>
+				</Tooltip>
 			) : null}
 		</div>
 	);

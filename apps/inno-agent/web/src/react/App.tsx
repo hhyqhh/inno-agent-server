@@ -10,17 +10,34 @@ import { useStoreSnapshot } from "./hooks.js";
 import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { ChatCenter } from "./ChatCenter.js";
 import { FeaturePage } from "./FeaturePage.js";
-import { SessionSidebar } from "./SessionSidebar.js";
+import { SessionSidebar, startNewChat } from "./SessionSidebar.js";
 import { WorkspacePanel } from "./WorkspacePanel.js";
 import { PanelToggles } from "./PanelToggles.js";
 import { SettingsOverlay } from "./settings/SettingsOverlay.js";
 import {
 	CHAT_ONLY_BP,
+	DESKTOP_SIDEBAR_CONTENT_WIDTH,
+	DESKTOP_SIDEBAR_EXPANDED_MIN_WIDTH,
+	DESKTOP_SIDEBAR_RAIL_WIDTH,
 	fitPanelLayout,
 	WORKSPACE_DEFAULT_WIDTH,
 } from "../stores/app-layout.js";
 
 let initializationPromise: Promise<void> | null = null;
+
+function jumpToConversationEntry(entryId: string): void {
+	const deadline = performance.now() + 5000;
+	const findAndScroll = () => {
+		const target = [...document.querySelectorAll<HTMLElement>("[data-entry-id]")]
+			.find((element) => element.dataset.entryId === entryId);
+		if (target) {
+			target.scrollIntoView({ block: "center", behavior: "smooth" });
+			return;
+		}
+		if (performance.now() < deadline) window.requestAnimationFrame(findAndScroll);
+	};
+	window.requestAnimationFrame(findAndScroll);
+}
 
 function initializeApp(): Promise<void> {
 	if (initializationPromise) return initializationPromise;
@@ -32,7 +49,7 @@ function initializeApp(): Promise<void> {
 	return initializationPromise;
 }
 
-export function App() {
+function MainApp() {
 	const { t } = useTranslation();
 	const [workspaceNarrowHint, setWorkspaceNarrowHint] = useState(false);
 	const workspaceHintTimerRef = useRef<number | null>(null);
@@ -46,24 +63,46 @@ export function App() {
 	}, []);
 	const app = useStoreSnapshot(appStore, () => ({
 		page: appStore.page,
+		settingsOpen: appStore.settingsOpen,
 		sidebarCollapsed: appStore.sidebarCollapsed,
 		workspaceMode: appStore.workspaceMode,
 		workspaceWidth: appStore.workspaceWidth,
 	}));
 	useEffect(() => {
 		void initializeApp();
+		const updateNavigation = () => setNavigation(getNavigationAvailability());
 		const onPopState = () => {
+			updateNavigation();
 			// Restore the main-area page from the URL (back/forward navigation).
 			appStore.setPage(pageFromSearch(window.location.search), "none");
 			const sessionId = new URL(window.location.href).searchParams.get("session");
 			if (!sessionId) sessionsStore.showWelcomeFromHistory();
 			else if (sessionId !== sessionsStore.currentSessionId) void sessionsStore.openSession(sessionId, { historyMode: "none" });
 		};
+		window.addEventListener(NAVIGATION_HISTORY_CHANGE_EVENT, updateNavigation);
 		window.addEventListener("popstate", onPopState);
-		return () => window.removeEventListener("popstate", onPopState);
+		initializeNavigationHistory();
+		updateNavigation();
+		return () => {
+			window.removeEventListener(NAVIGATION_HISTORY_CHANGE_EVENT, updateNavigation);
+			window.removeEventListener("popstate", onPopState);
+		};
 	}, []);
 
-	// Load settings once at boot so Simple Mode (tab hiding, preset cards) is
+	useEffect(() => {
+		const root = document.documentElement;
+		const markPointerInput = () => { root.dataset.innoInputModality = "pointer"; };
+		const markKeyboardInput = () => { root.dataset.innoInputModality = "keyboard"; };
+		document.addEventListener("pointerdown", markPointerInput, true);
+		document.addEventListener("keydown", markKeyboardInput, true);
+		return () => {
+			document.removeEventListener("pointerdown", markPointerInput, true);
+			document.removeEventListener("keydown", markKeyboardInput, true);
+			delete root.dataset.innoInputModality;
+		};
+	}, []);
+
+	// Load settings once at boot so Simple Mode (tab hiding) is
 	// available app-wide before the user ever opens the Settings panel.
 	useEffect(() => {
 		void settingsStore.load();
@@ -97,23 +136,26 @@ export function App() {
 		};
 	}, []);
 
-	// At narrow widths the chat is the primary surface: remove both optional
-	// columns together so they cannot squeeze the conversation into a sliver.
+	// At narrow widths keep the icon rail but fold the optional Chat panel so it
+	// cannot squeeze the conversation. Browser sizing retains its old breakpoint.
 	// We intentionally do not restore either column when the window widens again;
 	// reopening a panel is an explicit user action. Runs only on mount and on
 	// breakpoint transitions — NOT on panel state changes, so panels reopened at
 	// narrow widths (drawer sidebar / full-overlay workspace) stay open.
 	useEffect(() => {
-		const mql = window.matchMedia(`(max-width: ${CHAT_ONLY_BP}px)`);
+		const sidebarBreakpoint = isDesktopWindow ? DESKTOP_SIDEBAR_EXPANDED_MIN_WIDTH : CHAT_ONLY_BP;
+		const mql = window.matchMedia(`(max-width: ${sidebarBreakpoint}px)`);
 		const enforceChatOnly = (e: MediaQueryListEvent | MediaQueryList) => {
 			if (!e.matches) return;
 			if (!appStore.sidebarCollapsed) appStore.setSidebarCollapsed(true);
-			if (appStore.workspaceMode !== "collapsed") appStore.setWorkspaceMode("collapsed");
+			if (window.innerWidth <= CHAT_ONLY_BP && appStore.workspaceMode !== "collapsed") {
+				appStore.setWorkspaceMode("collapsed");
+			}
 		};
 		enforceChatOnly(mql);
 		mql.addEventListener("change", enforceChatOnly);
 		return () => mql.removeEventListener("change", enforceChatOnly);
-	}, []);
+	}, [isDesktopWindow]);
 
 	// Track the narrow breakpoint so the drawer scrim only renders on small
 	// viewports; desktop uses the side-by-side column layout instead.
@@ -163,6 +205,7 @@ export function App() {
 				appStore.sidebarCollapsed,
 				currentMode,
 				appStore.workspaceWidth,
+				isDesktopWindow,
 			);
 			if (!fitted) {
 				appStore.setWorkspaceMode("collapsed");
@@ -182,7 +225,7 @@ export function App() {
 		fitCurrentLayout();
 		window.addEventListener("resize", fitCurrentLayout);
 		return () => window.removeEventListener("resize", fitCurrentLayout);
-	}, [app.page]);
+	}, [app.page, isDesktopWindow]);
 
 	const openPresetPanels = useCallback(async () => {
 		if (isNarrow) {
@@ -266,9 +309,16 @@ export function App() {
 					className={`app-layout app-layout--browser app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${layoutWorkspaceMode}`}
 					style={{ "--inno-workspace-width": `${app.workspaceWidth}px` } as React.CSSProperties}
 				>
-					<SessionSidebar collapsed={app.sidebarCollapsed} />
-					{chatVisible ? (
-						<ChatCenter onOpenPresetPanels={openPresetPanels} onPreviewFile={openFilePreview} />
+					<SessionSidebar
+						collapsed={app.sidebarCollapsed}
+						isDesktopWindow={isDesktopWindow}
+						onOpenSearch={openSearch}
+						chatContent={isDesktopWindow && chatVisible
+							? <ChatCenter onPreviewFile={openFilePreview} desktopHeaderHost={desktopHeaderHost} terminalControl={desktopTerminalControl} />
+							: undefined}
+					/>
+					{isDesktopWindow && chatVisible ? null : chatVisible ? (
+						<ChatCenter onPreviewFile={openFilePreview} terminalControl={desktopTerminalControl} />
 					) : (
 						<FeaturePage page={app.page as Exclude<AppPage, "chat">} />
 					)}
@@ -276,6 +326,7 @@ export function App() {
 						<WorkspacePanel
 							mode={app.workspaceMode}
 							width={app.workspaceWidth}
+							showTerminalToggle={!isDesktopWindow || !currentSessionId}
 							onModeChange={setWorkspaceMode}
 							onWidthChange={setWorkspaceWidth}
 							onPreviewFile={openFilePreview}
@@ -283,9 +334,19 @@ export function App() {
 					) : null}
 					<PanelToggles
 						showWorkspaceControl={chatVisible}
+						showSidebarControl={chatVisible}
+						showNewChatControl={showNewChatControl}
+						showChatHeader={chatVisible}
+						isDesktopWindow={isDesktopWindow}
 						sidebarCollapsed={app.sidebarCollapsed}
+						newChatLabel={t("nav.newChat")}
+						sidebarExpandLabel={t("sidebar.expandSidebar")}
+						sidebarCollapseLabel={t("sidebar.collapseSidebar")}
 						workspaceCollapsed={app.workspaceMode === "collapsed"}
 						onToggleSidebar={toggleSidebar}
+						onNewChat={startNewChat}
+						onNavigateBack={() => window.history.back()}
+						onNavigateForward={() => window.history.forward()}
 						onToggleWorkspace={toggleWorkspace}
 					/>
 					{/* Narrow viewports present the sidebar as an overlay drawer; the
@@ -307,7 +368,20 @@ export function App() {
 					{t("workspace.windowTooNarrow")}
 				</div>
 			) : null}
-			<SettingsOverlay />
+			{app.settingsOpen ? <Suspense fallback={null}><SettingsOverlay /></Suspense> : null}
+			{searchOpen ? <SearchPanel onClose={() => setSearchOpen(false)} onNavigate={navigateFromSearch} /> : null}
 		</>
 	);
+}
+
+function SearchWindow() {
+	const close = useCallback(() => window.innoDesktop?.closeSearchWindow(), []);
+	const navigate = useCallback((result: SearchResult) => window.innoDesktop?.openSearchResult(result), []);
+	const macTitlebarInset = new URL(window.location.href).searchParams.get("macTitlebar") === "1";
+	return <SearchPanel standalone macTitlebarInset={macTitlebarInset} onClose={close} onNavigate={navigate} />;
+}
+
+export function App() {
+	const isSearchWindow = Boolean(window.innoDesktop) && new URL(window.location.href).searchParams.get("window") === "search";
+	return isSearchWindow ? <SearchWindow /> : <MainApp />;
 }
