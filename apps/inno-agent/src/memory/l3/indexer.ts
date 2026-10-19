@@ -14,7 +14,7 @@ import type { L3Backend } from "./l3-backend.js";
 import type { L3Chunk } from "./sqlite-store.js";
 
 /** Bump when the indexed conversation branch/message metadata changes. */
-const SESSION_INDEX_VERSION = 2;
+const SESSION_INDEX_VERSION = 3;
 /** Cap a single chunk so one huge message can't dominate the index. */
 const MAX_CHUNK_CHARS = 4000;
 

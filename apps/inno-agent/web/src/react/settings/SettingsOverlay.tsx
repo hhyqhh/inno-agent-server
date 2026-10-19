@@ -11,7 +11,7 @@ import { IntegrationsSettings } from "./IntegrationsSettings.js";
 import { ChannelsSettings } from "./ChannelsSettings.js";
 import { AboutSettings } from "./AboutSettings.js";
 import { SmartInputSettings } from "./SmartInputSettings.js";
-import { Tooltip } from "../ui/Tooltip.js";
+import { Tooltip } from "../ui/index.js";
 
 const TABS: { id: SettingsTab; icon: React.ReactNode }[] = [
 	{ id: "general", icon: <Settings2 size={15} /> },

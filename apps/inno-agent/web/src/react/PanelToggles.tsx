@@ -97,7 +97,7 @@ export function PanelToggles({
 						type="button"
 						className="inno-window-chrome-button inno-window-chrome-workspace-button"
 						aria-label={workspaceCollapsed ? workspaceOpenLabel : workspaceCollapseLabel}
-						aria-pressed={!workspaceCollapsed}
+						aria-expanded={!workspaceCollapsed}
 						onClick={onToggleWorkspace}
 					>
 						{workspaceCollapsed ? <PanelRightOpen size={15} /> : <PanelRightClose size={15} />}

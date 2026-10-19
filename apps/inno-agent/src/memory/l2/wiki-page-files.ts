@@ -19,3 +19,21 @@ export async function listWikiPagePaths(target: L2Target): Promise<string[]> {
 		.filter((path) => path.endsWith(".md") && !ROOT_NON_PAGE_FILES.has(path))
 		.sort((a, b) => a.localeCompare(b, "zh-CN"));
 }
+
+/** Non-blocking enumeration for HTTP search and index backfill. */
+export async function listWikiPagePathsAsync(l2DataDir: string): Promise<string[]> {
+	const paths: string[] = [];
+	const visit = async (relativeDir: string): Promise<void> => {
+		const dir = await resolveContainedPathAsync(l2DataDir, relativeDir);
+		if (!dir) return;
+		let entries: Dirent[];
+		try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+		for (const entry of entries) {
+			const relativePath = `${relativeDir}/${entry.name}`;
+			if (entry.isDirectory()) await visit(relativePath);
+			else if (entry.isFile() && entry.name.endsWith(".md") && !ROOT_NON_PAGE_FILES.has(relativePath)) paths.push(relativePath);
+		}
+	};
+	await visit("wiki");
+	return paths.sort((a, b) => a.localeCompare(b, "zh-CN"));
+}

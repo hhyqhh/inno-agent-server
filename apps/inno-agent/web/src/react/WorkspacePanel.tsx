@@ -10,8 +10,11 @@ import { appStore } from "../stores/app-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
 import type { WorkspaceTreeNode } from "../types/workspace.js";
 import { useStoreSnapshot } from "./hooks.js";
-import { Button } from "./ui/Button.js";
-import { Tooltip } from "./ui/Tooltip.js";
+import {
+	Button,
+	IconButton,
+	Tooltip,
+} from "./ui/index.js";
 import { isDynamicImportError, recoverFromDynamicImportError } from "../utils/dynamic-import-recovery.js";
 
 interface WorkspacePanelProps {
@@ -301,7 +304,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 
 			{/* Panel header — mirrors the design mockup's artifact-panel head:
 			    title + file count on the left, chrome actions on the right. */}
-			<div className={`inno-workspace-header inno-workspace-panel-header flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-workspace-bg)] px-3.5 ${collapsed ? "hidden" : ""}`}>
+			<div hidden={collapsed} className="inno-workspace-header inno-workspace-panel-header flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-workspace-bg)] px-3.5">
 				<div className="min-w-0 flex items-baseline gap-1.5">
 					<span className="whitespace-nowrap text-[14.5px] font-semibold text-[var(--inno-text)]">{t("workspace.panelTitle")}</span>
 					<span className="whitespace-nowrap text-[11.5px] text-[var(--inno-text-subtle)]">{t("workspace.fileCount", { count: fileCount })}</span>

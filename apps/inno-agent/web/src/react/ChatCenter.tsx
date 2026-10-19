@@ -51,7 +51,7 @@ import {
 import type { SlashCommandItem } from "./chat/slash-command.js";
 import { WorkspaceSwitchConfirm } from "./chat/WorkspaceSwitchConfirm.js";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher.js";
-import { Tooltip } from "./ui/Tooltip.js";
+import { Tooltip } from "./ui/index.js";
 import { BtwPanel } from "./BtwPanel.js";
 import type { WorkspaceChoice } from "./WorkspaceSwitcher.js";
 import { DEFAULT_UPLOAD_MAX_BYTES, DEFAULT_UPLOAD_MAX_LABEL, getOversizedFiles } from "../utils/upload-limits.js";

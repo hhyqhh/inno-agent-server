@@ -228,4 +228,57 @@ describe.skipIf(!nodeSqliteFts5Available())("L3 store + recall (node:sqlite + FT
 	it("formatRecallForPrompt returns empty string when there is nothing to inject", async () => {
 		expect(formatRecallForPrompt([])).toBe("");
 	});
+
+	it("reindexes an unchanged file when its stored index version is obsolete", async () => {
+		const path = writeSession("version.jsonl", [messageEvent("user", "needle upgrade")]);
+		await indexSession(store!, path);
+		const previous = store!.getIndexState("version.jsonl")!;
+		store!.setIndexState("version.jsonl", previous.lastOffset, previous.lastMtimeMs, 1, 2);
+		expect(await indexSession(store!, path)).toBe(1);
+		expect(store!.getIndexState("version.jsonl")!.indexVersion).toBe(3);
+		expect(await indexSession(store!, path)).toBe(0);
+	});
+
+	it("indexes only the active branch and preserves its visible message entry IDs", async () => {
+		const path = writeSession("branch.jsonl", [
+			{ ...messageEvent("user", "original question"), id: "q", parentId: null },
+			{ ...messageEvent("assistant", "abandoned branch", "stop"), id: "old", parentId: "q" },
+			{ ...messageEvent("assistant", "current branch", "stop"), id: "new", parentId: "q" },
+		]);
+		expect(await indexSession(store!, path)).toBe(2);
+		expect(store!.searchLexical("abandoned")).toEqual([]);
+		expect(store!.searchLexical("current")[0]).toMatchObject({ entryId: "new", role: "assistant" });
+	});
+
+	it("keeps short messages searchable in the UI while excluding them from prompt recall", async () => {
+		const path = writeSession("short.jsonl", [{ ...messageEvent("user", "你好"), id: "short", parentId: null }]);
+		await indexSession(store!, path);
+		expect(store!.searchLexical("你好", 12, 1)).toMatchObject([{ entryId: "short", text: "你好" }]);
+		expect(recall(store, "你好")).toEqual([]);
+	});
+
+	it("keeps the final visible entry ID when a tool continuation ends without more text", async () => {
+		const path = writeSession("continuation.jsonl", [
+			{ ...messageEvent("assistant", "needle before tool", "toolUse"), id: "part", parentId: null },
+			{ ...messageEvent("assistant", "", "stop"), id: "final", parentId: "part" },
+		]);
+		await indexSession(store!, path);
+		expect(store!.searchLexical("needle")[0]).toMatchObject({ entryId: "final", text: "needle before tool" });
+	});
+
+	it("migrates a legacy SQLite database without losing existing indexed content", async () => {
+		upsert("legacy", ["needle legacy content"]);
+		store!.setIndexState("legacy", 123, 456, 1);
+		store!.close();
+		store = null;
+		const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
+		const legacy = new DatabaseSync(join(l3Dir, "memory.db"));
+		legacy.exec("ALTER TABLE chunks DROP COLUMN entry_id; ALTER TABLE index_state DROP COLUMN index_version;");
+		legacy.close();
+		store = await openL3Store(l3Dir);
+		expect(store!.searchLexical("needle")[0].sessionId).toBe("legacy");
+		expect(store!.getIndexState("legacy")).toMatchObject({ indexVersion: 0, chunkCount: 1 });
+		store!.upsertChunk({ id: "new:0", sessionId: "new", role: "user", text: "needle migrated content", ts: 1, entryId: "entry" });
+		expect(store!.searchLexical("migrated")[0].entryId).toBe("entry");
+	});
 });
