@@ -1808,7 +1808,10 @@ inno-app-shell {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.inno-desktop-workbench > .workspace-panel--merged { transition: none; }
+	.inno-desktop-workbench > .workspace-panel--merged,
+	.inno-window-chrome-preview-divider,
+	.inno-window-chrome-preview-terminal,
+	.inno-window-chrome-preview-tabs { transition: none; }
 }
 
 .app-layout > :nth-child(3) {
@@ -3100,6 +3103,57 @@ inno-workspace-panel textarea {
 	border-color: transparent;
 	background: var(--inno-surface-muted);
 	color: var(--inno-text);
+}
+
+/* Browser-style file tabs: the active tab raises as a neutral card, the rest
+   stay quiet ghosts; no underline indicator. Used by the window toolbar's
+   workspace preview strip. */
+.inno-ui-tabs--browser {
+	align-items: center;
+}
+
+/* Browser tabs keep their natural width and let the strip scroll, instead of
+   squeezing each other when several files are open. */
+.inno-ui-tabs--browser .inno-ui-tabs__trigger {
+	flex: 0 0 auto;
+	min-height: 26px;
+	justify-content: flex-start;
+	padding: 0 4px 0 8px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--inno-text-muted);
+	font-size: 12px;
+	font-weight: 400;
+	-webkit-app-region: no-drag;
+}
+
+.inno-ui-tabs--browser .inno-ui-tabs__trigger:hover:not(:disabled) {
+	background: var(--inno-surface-muted);
+	color: var(--inno-text);
+}
+
+.inno-ui-tabs--browser .inno-ui-tabs__trigger[aria-selected="true"],
+.inno-ui-tabs--browser .inno-ui-tabs__trigger[aria-selected="true"]:hover:not(:disabled) {
+	background: var(--inno-surface);
+	box-shadow: inset 0 0 0 1px var(--inno-border);
+	color: var(--inno-text);
+}
+
+.inno-ui-tabs--browser .inno-ui-tabs__trigger--closable .inno-ui-tabs__label {
+	max-width: 160px;
+}
+
+.inno-ui-tabs--browser .inno-ui-tabs__close {
+	width: 18px;
+	height: 18px;
+	flex: 0 0 18px;
+}
+
+/* The active tab already sits on --inno-surface; hover needs the muted step
+   to stay visible. */
+.inno-ui-tabs--browser .inno-ui-tabs__close:hover {
+	background: var(--inno-surface-muted);
 }
 
 .inno-ui-tabs__label {
