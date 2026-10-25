@@ -48,6 +48,7 @@ function providerModelToRuntimeModel(model: InnoModelConfig, provider: string, b
 		name: model.name,
 		provider,
 		reasoning: model.reasoning,
+		thinkingLevel: model.thinkingLevel,
 		input: model.input,
 		contextWindow: model.contextWindow,
 		maxTokens: model.maxTokens,
