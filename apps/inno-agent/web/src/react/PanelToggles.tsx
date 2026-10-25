@@ -5,6 +5,7 @@ interface PanelTogglesProps {
 	showSidebarControl: boolean;
 	showNewChatControl: boolean;
 	showChatHeader: boolean;
+	hasOpenConversation?: boolean;
 	isDesktopWindow: boolean;
 	sidebarCollapsed: boolean;
 	newChatLabel: string;
@@ -32,6 +33,7 @@ export function PanelToggles({
 	showSidebarControl,
 	showNewChatControl,
 	showChatHeader,
+	hasOpenConversation = false,
 	isDesktopWindow,
 	sidebarCollapsed,
 	newChatLabel,
@@ -45,7 +47,7 @@ export function PanelToggles({
 	onToggleWorkspace,
 }: PanelTogglesProps) {
 	return (
-		<div className={`inno-window-chrome${showNewChatControl ? " has-new-chat-control" : ""}`} aria-label="窗口工具栏">
+		<div className={`inno-window-chrome${showNewChatControl ? " has-new-chat-control" : ""}${hasOpenConversation ? " has-conversation-tabs" : ""}`} aria-label="窗口工具栏">
 			{isDesktopWindow && showChatHeader ? (
 				<>
 					<div className="inno-window-chrome-chat-header" ref={onHeaderHostChange} />

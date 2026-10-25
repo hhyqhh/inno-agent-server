@@ -1,3 +1,4 @@
+import { warmWordPreviews, stopWordPreviews, closeWordPreviews } from "./office/word-preview.js";
 // Register source-map-support so that compiled JS stack traces and
 // pino-caller call sites map back to the original TS source locations.
 import "source-map-support/register.js";
@@ -1529,6 +1530,7 @@ const gracefulShutdown = createGracefulShutdownHandler({
 		logger.info("[inno-server] graceful shutdown complete");
 	},
 });
+process.once("exit", stopWordPreviews);
 process.on("SIGTERM", gracefulShutdown);
 process.on("SIGINT", gracefulShutdown);
 

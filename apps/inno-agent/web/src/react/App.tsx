@@ -282,6 +282,9 @@ function MainApp() {
 	}, [isNarrow]);
 
 	const setWorkspaceMode = useCallback((mode: WorkspaceMode) => {
+		// A new maximize/restore action starts with the existing file preview;
+		// conversation selection belongs only to the current fullscreen view.
+		workspaceStore.setActiveSurface("preview");
 		if (mode === "collapsed" || app.workspaceMode !== "collapsed") {
 			appStore.setWorkspaceMode(mode);
 			return;
@@ -295,6 +298,7 @@ function MainApp() {
 			// collapses it if (and only if) that is what makes the panel fit, and
 			// otherwise leaves the layout untouched instead of collapsing for nothing.
 			if (appStore.workspaceWidth < requestedWidth) appStore.setWorkspaceWidth(requestedWidth);
+			workspaceStore.openStartPage();
 			appStore.setWorkspaceMode(mode);
 			// The layout fitter can refuse the split when the viewport is too
 			// narrow; a clickable button that silently does nothing is worse than
@@ -325,7 +329,7 @@ function MainApp() {
 	/>;
 
 	return (
-		<>
+		<LayoutGroup id="inno-workbench">
 			<InnoDndProvider>
 				<div
 					className={`app-layout app-layout--browser app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${layoutWorkspaceMode}`}
@@ -361,6 +365,7 @@ function MainApp() {
 						showSidebarControl={chatVisible}
 						showNewChatControl={showNewChatControl}
 						showChatHeader={chatVisible}
+						hasOpenConversation={hasOpenConversation}
 						isDesktopWindow={isDesktopWindow}
 						terminalControl={desktopTerminalControl}
 						workspaceTabs={<WorkspacePreviewTabs />}
@@ -400,7 +405,7 @@ function MainApp() {
 			) : null}
 			{app.settingsOpen ? <Suspense fallback={null}><SettingsOverlay /></Suspense> : null}
 			{searchOpen ? <SearchPanel onClose={() => setSearchOpen(false)} onNavigate={navigateFromSearch} /> : null}
-		</>
+		</LayoutGroup>
 	);
 }
 

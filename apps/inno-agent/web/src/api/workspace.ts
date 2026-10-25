@@ -13,6 +13,10 @@ export async function getWorkspaceTree(workspaceId?: string): Promise<WorkspaceT
 	return apiFetch<WorkspaceTree>(`/api/workspace/tree${qs(workspaceId)}`);
 }
 
+export async function getWorkspaceActivity(workspaceId?: string): Promise<WorkspaceActivity> {
+	return apiFetch<WorkspaceActivity>(`/api/workspace/activity${qs(workspaceId)}`);
+}
+
 export async function getWorkspaceFile(path: string, workspaceId?: string, forceText = false): Promise<WorkspaceFileDetail> {
 	const params = new URLSearchParams({ path: normalizeWorkspaceRelativePath(path) });
 	if (workspaceId) params.set("workspaceId", workspaceId);

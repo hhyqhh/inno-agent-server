@@ -19,6 +19,7 @@ import { basename, dirname, extname, join, relative } from "node:path";
 import { promisify } from "node:util";
 import { streamRegistry } from "../../chat/stream-registry.js";
 import { logger } from "../../logger.js";
+import { getWordPdfPreview, WordPreviewError } from "../../office/word-preview.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { ensureDir } from "../../storage/file-store.js";
 import { isWithin } from "../../utils/path-safety.js";
@@ -844,6 +845,28 @@ export async function handleWorkspacesRoutes(
 			json(res, 500, { error: err instanceof Error ? err.message : "Failed to create zip archive" });
 		} finally {
 			cleanup?.();
+		}
+		return true;
+	}
+
+	if ((method === "GET" || method === "HEAD") && url.startsWith("/api/workspace/word-preview?")) {
+		const params = new URL(url, "http://localhost").searchParams;
+		const root = workspaceRegistry.resolveWorkspaceDir(workspaceIdFromQuery(url));
+		if (!root) { json(res, 404, { error: "Workspace not found" }); return true; }
+		try {
+			const pdf = await getWordPdfPreview(ctx.dataDir, root, params.get("path") ?? "");
+			if (!res.destroyed) {
+				if (params.get("metadata") === "1") {
+					params.delete("metadata");
+					params.set("v", pdf.etag.replaceAll('"', ""));
+					json(res, 200, { url: `/api/workspace/word-preview?${params}`, size: pdf.size });
+				} else await servePdf(req, res, pdf, method === "HEAD");
+			}
+		} catch (error) {
+			if (!res.destroyed && !res.headersSent) {
+				const failure = error instanceof WordPreviewError ? error : new WordPreviewError("WORD_PREVIEW_FAILED", 422, "Unable to preview this Word document.");
+				json(res, failure.status, { error: failure.message, code: failure.code });
+			}
 		}
 		return true;
 	}
