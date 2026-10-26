@@ -268,7 +268,9 @@ function MainApp() {
 		// Full mode is already the reading surface; selecting another file should
 		// not unexpectedly return the user to a split layout.
 		if (appStore.workspaceMode === "full") return;
-		if (isNarrow) {
+		// Electron can grow its native window before choosing a split layout.
+		// The narrow-browser shortcut previously skipped that expansion entirely.
+		if (isNarrow && !isDesktopWindow) {
 			appStore.setWorkspaceMode("full");
 			return;
 		}

@@ -28,6 +28,7 @@ export function createRouteDispatcher(handlers: RouteHandlers) {
 		{ prefix: "/api/preset-library", handler: handlers.presets },
 		{ prefix: "/api/settings", handler: handlers.settings },
 		{ prefix: "/api/btw", handler: handlers.btw },
+		{ prefix: "/api/system", handler: handlers.system },
 		{ prefix: "/api/chat", handler: handlers.chat },
 	];
 	const byPrefix = new Map<string, RouteHandler[]>();

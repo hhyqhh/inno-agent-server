@@ -20,6 +20,7 @@ import { promisify } from "node:util";
 import { streamRegistry } from "../../chat/stream-registry.js";
 import { logger } from "../../logger.js";
 import { getWordPdfPreview, WordPreviewError } from "../../office/word-preview.js";
+import type { WordDocumentService } from "../../office/word-document.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { ensureDir } from "../../storage/file-store.js";
 import { isWithin } from "../../utils/path-safety.js";
@@ -66,6 +67,7 @@ import { decodeRouteParam, json, matchRoute, readBody } from "../http-helpers.js
  * (skillsDir default), so they are injected rather than imported.
  */
 export interface WorkspacesRouteContext {
+	wordEditor?: WordDocumentService;
 	workspaceRegistry: WorkspaceRegistry;
 	/** Per-tenant sidecar state (`tenant_state`); read per request. */
 	stateKv: TenantStateKv;
@@ -406,6 +408,7 @@ export async function handleWorkspacesRoutes(
 	url: string,
 	ctx: WorkspacesRouteContext,
 ): Promise<boolean> {
+	if (ctx.wordEditor && await handleWordEditorRoutes(req, res, method, url, ctx.wordEditor)) return true;
 	const {
 		workspaceRegistry,
 		paths,
