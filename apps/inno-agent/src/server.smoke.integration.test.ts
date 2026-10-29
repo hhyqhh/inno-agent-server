@@ -33,6 +33,8 @@ let childLog = "";
 let postgres: TemporaryPostgres | undefined;
 let providerServer: Server;
 let providerRequests = 0;
+let startupResponse: ServerResponse | undefined;
+let startupReleased = false;
 
 function requestLogs(requestId: string): Array<Record<string, unknown>> {
 	return childLog
@@ -85,6 +87,11 @@ beforeAll(async () => {
 	home = mkdtempSync(join(tmpdir(), "inno-smoke-home-"));
 	workspace = mkdtempSync(join(tmpdir(), "inno-smoke-ws-"));
 	providerServer = createHttpServer((req, res) => {
+		if (req.url === "/startup") {
+			startupResponse = res;
+			if (startupReleased) res.end("ready");
+			return;
+		}
 		providerRequests += 1;
 		req.resume();
 		res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -113,6 +120,23 @@ beforeAll(async () => {
 		}),
 		"utf-8",
 	);
+
+	// Hold a real extension session_start hook to reproduce slow Agent startup
+	// without timing assumptions or production-only test switches.
+	mkdirSync(join(home, "config", "extensions"), { recursive: true });
+	writeFileSync(join(home, "config", "extensions", "startup-gate.ts"), `
+export default function (pi) {
+	pi.on("session_start", async () => {
+		await fetch("http://127.0.0.1:${providerPort}/startup");
+	});
+}
+`);
+	mkdirSync(join(workspace, ".tmp"), { recursive: true });
+	writeFileSync(join(workspace, ".tmp", "startup-preview.txt"), "preview during Agent startup");
+	mkdirSync(join(home, "data", "sessions"), { recursive: true });
+	writeFileSync(join(home, "data", "sessions", "startup-history.jsonl"), JSON.stringify({
+		type: "session", version: 3, id: "startup-history", timestamp: new Date().toISOString(), cwd: workspace,
+	}) + "\n");
 
 	// Emit a synthetic response error only for an explicitly marked request.
 	// This tests the defensive listener, not a client-disconnect crash claim.

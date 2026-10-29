@@ -28,7 +28,6 @@ export function createRouteDispatcher(handlers: RouteHandlers) {
 		{ prefix: "/api/preset-library", handler: handlers.presets },
 		{ prefix: "/api/settings", handler: handlers.settings },
 		{ prefix: "/api/btw", handler: handlers.btw },
-		{ prefix: "/api/system", handler: handlers.system },
 		{ prefix: "/api/chat", handler: handlers.chat },
 	];
 	const byPrefix = new Map<string, RouteHandler[]>();
@@ -48,4 +47,14 @@ export function createRouteDispatcher(handlers: RouteHandlers) {
 		return false;
 	};
 	return { registry, dispatch };
+}
+
+/** Data routes stay usable while extension/MCP startup runs in the background. */
+export function requiresAgent(method: string, url: string): boolean {
+	const path = url.split("?", 1)[0];
+	if (method === "GET") return path === "/api/commands";
+	if (method !== "POST") return false;
+	return ["/api/chat", "/api/chat/stream", "/api/sessions", "/api/btw/ask", "/api/btw/bring-back", "/api/bridge/messages"].includes(path)
+		|| /^\/api\/sessions\/[^/]+\/(activate|branch-before-message|generate-topic)$/.test(path)
+		|| /^\/api\/jobs\/[^/]+\/run(?:\/stream)?$/.test(path);
 }

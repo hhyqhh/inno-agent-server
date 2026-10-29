@@ -45,6 +45,10 @@ export function createGracefulShutdownHandler(
 		}
 		state.shuttingDown = true;
 
+		// Kill managed child processes (e.g. the UNO sidecar) before the
+		// servers close so nothing lingers past the exit deadline.
+		try { options.cleanup?.(); } catch { /* best effort */ }
+
 		// SSE can keep server.close() pending forever. Leave two seconds before
 		// Docker's default ten-second stop deadline rather than waiting for it.
 		const forceExit = setTimeout(() => options.exit(0), options.exitTimeoutMs ?? 8_000);

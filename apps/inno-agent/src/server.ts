@@ -1,5 +1,5 @@
 import { warmWordPreviews, stopWordPreviews, closeWordPreviews } from "./office/word-preview.js";
-// Register source-map-support so that compiled JS stack traces and
+import { killSharedUnoSidecar } from "./office/uno-sidecar.js";// Register source-map-support so that compiled JS stack traces and
 // pino-caller call sites map back to the original TS source locations.
 import "source-map-support/register.js";
 
@@ -40,7 +40,7 @@ import { PgCheckInStore, type CheckInStore } from "./checkins/check-in-store.js"
 import { TenantCronScheduler } from "./scheduler/tenant-cron-scheduler.js";
 import { HttpError, json, readBody } from "./server/http-helpers.js";
 import { serveStatic } from "./server/static-serve.js";
-import { createRouteDispatcher } from "./server/route-dispatch.js";
+import { createRouteDispatcher, requiresAgent } from "./server/route-dispatch.js";
 import {
 	safeJoinReal,
 	slugifySkillName,
@@ -51,9 +51,6 @@ import { handleCheckInsRoutes } from "./server/routes/checkins.js";
 import { handleSettingsRoutes } from "./server/routes/settings.js";
 import { handleSkillsRoutes } from "./server/routes/skills.js";
 import { handleWorkspacesRoutes } from "./server/routes/workspaces.js";
-import { WordDocumentService } from "./office/word-document.js";
-import { createSystemFontService } from "./office/system-fonts.js";
-import { handleSystemFontRoutes } from "./server/routes/system.js";
 import { handleSessionsRoutes } from "./server/routes/sessions.js";
 import { handleWikiRoutes } from "./server/routes/wiki.js";
 import { handleLearnerRoutes } from "./server/routes/learner.js";
@@ -510,8 +507,7 @@ async function ensureBootstrapped(): Promise<void> {
 		bootstrapPromise = null; // allow retry on next request
 		throw err;
 	});
-
-	return bootstrapPromise;
+	return agentReadyPromise;
 }
 
 // ---------------------------------------------------------------------------
@@ -1101,16 +1097,7 @@ async function executeDurableJob(req: HttpReq, execution: DurableJobExecution): 
 	}
 }
 
-const wordEditor = new WordDocumentService(dataDir, async (id) => {
-	const workspace = (await workspaceRegistry.listWorkspacesAsync()).find((entry) => entry.id === id);
-	return workspace ? workspaceRegistry.resolveWorkspaceDirAsync(workspace) : null;
-});
-
-const systemFonts = createSystemFontService();
 const { dispatch: dispatchRoutes } = createRouteDispatcher({
-	// --- System fonts (same-origin bytes for the DOCX editor) ---
-	system: (req, res, method, url) => handleSystemFontRoutes(req, res, method, url, systemFonts),
-
 	// --- Check-ins API ---
 	checkins: (req, res, method, url) => handleCheckInsRoutes(req, res, method, url, { checkInStore, tenantStore: auth.tenantStore }),
 
@@ -1455,11 +1442,14 @@ const server = createServer(async (req, response) => {
 		}
 
 		// --- Lazy bootstrap on first API request ---
-		// All /api/* endpoints need the agent session and data stores.
+		// Data APIs only need application stores. Agent hooks must not block
+		// history, file previews, settings, search, or terminal access.
 		// Static files and SPA fallback skip this so no directories are
 		// created until the user actually interacts with the web UI.
 		if (url.startsWith("/api/")) {
 			await ensureBootstrapped();
+			if (requiresAgent(method, url)) await ensureAgentReady();
+			if (res.destroyed) return;
 		}
 
 		if (await dispatchRoutes(req, res, method, url)) return;

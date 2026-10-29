@@ -13,6 +13,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
+import { stat } from "node:fs/promises";
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, relative } from "node:path";
@@ -20,10 +21,9 @@ import { promisify } from "node:util";
 import { streamRegistry } from "../../chat/stream-registry.js";
 import { logger } from "../../logger.js";
 import { getWordPdfPreview, WordPreviewError } from "../../office/word-preview.js";
-import type { WordDocumentService } from "../../office/word-document.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { ensureDir } from "../../storage/file-store.js";
-import { isWithin } from "../../utils/path-safety.js";
+import { isWithin, resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { TEMP_WORKSPACE_ID, type WorkspaceMeta, type WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import type { TenantStore } from "../../tenants/store.js";
 import type { TenantStateKv } from "../../tenants/state-store.js";
@@ -67,7 +67,6 @@ import { decodeRouteParam, json, matchRoute, readBody } from "../http-helpers.js
  * (skillsDir default), so they are injected rather than imported.
  */
 export interface WorkspacesRouteContext {
-	wordEditor?: WordDocumentService;
 	workspaceRegistry: WorkspaceRegistry;
 	/** Per-tenant sidecar state (`tenant_state`); read per request. */
 	stateKv: TenantStateKv;
@@ -408,7 +407,6 @@ export async function handleWorkspacesRoutes(
 	url: string,
 	ctx: WorkspacesRouteContext,
 ): Promise<boolean> {
-	if (ctx.wordEditor && await handleWordEditorRoutes(req, res, method, url, ctx.wordEditor)) return true;
 	const {
 		workspaceRegistry,
 		paths,
@@ -972,6 +970,8 @@ export async function handleWorkspacesRoutes(
 		const body = (await readBody(req)) as Record<string, unknown>;
 		const requestedWsId = workspaceIdFromBody(body);
 		const filePath = typeof body.path === "string" ? body.path.trim() : "";
+		// Binary writes (WYSIWYG office editors) send base64; text edits send content.
+		const contentBase64 = typeof body.contentBase64 === "string" ? body.contentBase64 : null;
 		const content = typeof body.content === "string" ? body.content : "";
 		if (!filePath) { json(res, 400, { error: "Missing path" }); return true; }
 		if (storeBacked) {
@@ -999,7 +999,17 @@ export async function handleWorkspacesRoutes(
 		if (!existsSync(fullPath) || !statSync(fullPath).isFile()) {
 			json(res, 404, { error: "File not found" }); return true;
 		}
-		writeFileSync(fullPath, content, "utf-8");
+		if (contentBase64 !== null) {
+			let bytes: Buffer;
+			try {
+				bytes = Buffer.from(contentBase64, "base64");
+			} catch {
+				json(res, 400, { error: "Invalid base64 content" }); return true;
+			}
+			writeFileSync(fullPath, bytes);
+		} else {
+			writeFileSync(fullPath, content, "utf-8");
+		}
 		const stat = statSync(fullPath);
 				await pushReplica(wsId);
 		json(res, 200, { path: filePath, saved: true, size: stat.size, updatedAt: stat.mtime.toISOString() });
