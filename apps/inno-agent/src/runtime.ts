@@ -121,7 +121,7 @@ export function resolveRuntimePaths(options: RuntimeCliOptions = {}): RuntimePat
 	};
 }
 
-export function applyRuntimeEnvironment(paths: RuntimePaths): void {
+export async function applyRuntimeEnvironment(paths: RuntimePaths): Promise<void> {
 	process.env.INNO_CONFIG_DIR = paths.configDir;
 	process.env.INNO_CONFIG_FILE = paths.configPath;
 	process.env.INNO_SKILLS_DIR = paths.skillsDir;

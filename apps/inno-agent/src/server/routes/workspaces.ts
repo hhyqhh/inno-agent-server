@@ -13,7 +13,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { stat } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, relative } from "node:path";
@@ -999,16 +999,11 @@ export async function handleWorkspacesRoutes(
 		if (!existsSync(fullPath) || !statSync(fullPath).isFile()) {
 			json(res, 404, { error: "File not found" }); return true;
 		}
-		if (contentBase64 !== null) {
-			let bytes: Buffer;
-			try {
-				bytes = Buffer.from(contentBase64, "base64");
-			} catch {
-				json(res, 400, { error: "Invalid base64 content" }); return true;
-			}
-			writeFileSync(fullPath, bytes);
-		} else {
-			writeFileSync(fullPath, content, "utf-8");
+		let output;
+		try { output = await open(fullPath, "r+"); }
+		catch (error) {
+			if (["ENOENT", "EISDIR", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) { json(res, 404, { error: "File not found" }); return true; }
+			throw error;
 		}
 		const stat = statSync(fullPath);
 				await pushReplica(wsId);

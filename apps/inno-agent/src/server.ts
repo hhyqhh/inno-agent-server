@@ -1,5 +1,6 @@
 import { warmWordPreviews, stopWordPreviews, closeWordPreviews } from "./office/word-preview.js";
-import { killSharedUnoSidecar } from "./office/uno-sidecar.js";// Register source-map-support so that compiled JS stack traces and
+import { killSharedUnoSidecar } from "./office/uno-sidecar.js";
+// Register source-map-support so that compiled JS stack traces and
 // pino-caller call sites map back to the original TS source locations.
 import "source-map-support/register.js";
 
