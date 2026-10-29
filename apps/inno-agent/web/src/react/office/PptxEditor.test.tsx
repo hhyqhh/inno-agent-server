@@ -26,7 +26,7 @@ async function setup() {
 it("waits for completed import and accepts immediate changes only from its iframe", async () => {
 	const { ready, dirty, message } = await setup();
 	expect(ready).not.toHaveBeenCalledWith(true);
-	await message({ type: "pptist:loaded" });
+	await message({ type: "pptist:loaded", snapshot });
 	expect(ready).toHaveBeenCalledWith(true);
 	await message({ type: "pptist:change" }, window);
 	await message({ type: "pptist:change" }, null, "https://other.example");
@@ -36,7 +36,7 @@ it("waits for completed import and accepts immediate changes only from its ifram
 });
 it("does not let a late timed-out export satisfy the next save", async () => {
 	const { ref, message, post } = await setup();
-	await message({ type: "pptist:loaded" });
+	await message({ type: "pptist:loaded", snapshot });
 	vi.useFakeTimers();
 	const first = ref.current!.save();
 	const firstId = (post.mock.calls.at(-1)![0] as { requestId: number }).requestId;

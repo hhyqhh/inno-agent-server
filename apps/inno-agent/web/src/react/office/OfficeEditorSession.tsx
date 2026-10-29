@@ -1,5 +1,5 @@
 import { forwardRef, lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { Check, Download, Save, X } from "lucide-react";
+import { Check, Copy, Download, Save, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { saveWorkspaceFileBinary, triggerDownload, workspaceFileUrl } from "../../api/workspace.js";
 import { workspaceStore, previewTabKey } from "../../stores/workspace-store.js";
@@ -21,6 +21,7 @@ export const OfficeEditorSession = forwardRef<OfficeSessionHandle, {
     const revision = useRef(0);
     const savedRevision = useRef(0);
     const busy = useRef(false);
+    const sourceUpdatedAt = useRef(file.updatedAt);
     const [ready, setReady] = useState(false);
     const [saving, setSaving] = useState(false);
     const [dirty, setDirty] = useState(false);
@@ -30,7 +31,7 @@ export const OfficeEditorSession = forwardRef<OfficeSessionHandle, {
     const key = previewTabKey({ path: file.path, workspaceId });
     const markDirty = useCallback(() => { revision.current++; setDirty(true); }, []);
 
-    const save = useCallback(async () => {
+    const save = useCallback(async (asCopy = false) => {
         if (busy.current || !editor.current || !ready) return false;
         busy.current = true;
         setSaving(true);
@@ -91,6 +92,7 @@ export const OfficeEditorSession = forwardRef<OfficeSessionHandle, {
         return () => { window.removeEventListener("beforeunload", beforeUnload); window.removeEventListener("keydown", shortcut); };
     }, [active, save]);
 
+    const limits = t(file.format === "pptx" ? "officeEditor.pptxLimits" : "officeEditor.xlsxLimits");
     return <>
         <div className={`absolute inset-0 flex flex-col ${active ? "" : "invisible"}`} inert={!active || undefined} aria-hidden={!active || undefined}>
             <WorkspaceFileBar name={file.name} path={file.path}>
