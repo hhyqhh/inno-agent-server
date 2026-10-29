@@ -55,6 +55,7 @@ import {
 	Settings as SettingsIcon,
 	Sun,
 	Moon,
+	Monitor,
 	Languages,
 	LogOut,
 } from "lucide-react";

@@ -1230,6 +1230,41 @@ select:focus-visible {
 	}
 }
 
+/* The native resize border is difficult to hit. Supplement it with a small,
+   transparent inner strip; no-drag prevents the titlebar's move region from
+   swallowing top/corner pointer events. The center stays pointer-transparent. */
+.inno-window-resize-targets {
+	position: fixed;
+	inset: 0;
+	z-index: 1100;
+	pointer-events: none;
+}
+.inno-window-resize-target {
+	position: absolute;
+	pointer-events: auto;
+	-webkit-app-region: no-drag;
+}
+.inno-window-resize-target--n,
+.inno-window-resize-target--s { left: 12px; right: 12px; height: 6px; cursor: ns-resize; }
+.inno-window-resize-target--n { top: 0; }
+.inno-window-resize-target--s { bottom: 0; }
+.inno-window-resize-target--e,
+.inno-window-resize-target--w { top: 12px; bottom: 12px; width: 6px; cursor: ew-resize; }
+.inno-window-resize-target--e { right: 0; }
+.inno-window-resize-target--w { left: 0; }
+.inno-window-resize-target--ne,
+.inno-window-resize-target--nw,
+.inno-window-resize-target--se,
+.inno-window-resize-target--sw { width: 12px; height: 12px; }
+.inno-window-resize-target--ne { top: 0; right: 0; cursor: nesw-resize; }
+.inno-window-resize-target--nw { top: 0; left: 0; cursor: nwse-resize; }
+.inno-window-resize-target--se { bottom: 0; right: 0; cursor: nwse-resize; }
+.inno-window-resize-target--sw { bottom: 0; left: 0; cursor: nesw-resize; }
+body[data-window-resizing], body[data-window-resizing] * {
+	cursor: var(--inno-window-resize-cursor) !important;
+	user-select: none !important;
+}
+
 /* Three-column layout */
 inno-app-shell {
 	height: 100vh;
