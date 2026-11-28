@@ -22,6 +22,7 @@ import { streamRegistry } from "../../chat/stream-registry.js";
 import { logger } from "../../logger.js";
 import { getWordPdfPreview, WordPreviewError } from "../../office/word-preview.js";
 import type { RuntimePaths } from "../../runtime.js";
+import { readWorkspaceConfiguration, proposeWorkspaceDraft } from "../../workspace/workspace-draft.js";
 import { ensureDir } from "../../storage/file-store.js";
 import { isWithin, resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { TEMP_WORKSPACE_ID, type WorkspaceMeta, type WorkspaceRegistry } from "../../workspace/workspace-registry.js";
@@ -1435,6 +1436,23 @@ export async function handleWorkspacesRoutes(
 	}
 
 	// --- Workspaces registry API ---
+	if (method === "POST" && url === "/api/workspaces/draft") {
+		const body = await readBody(req) as Record<string, unknown>;
+		if (typeof body.description !== "string" || !body.description.trim() || body.description.length > 4000) {
+			json(res, 400, { error: "A description of 1–4000 characters is required" });
+			return true;
+		}
+		try {
+			const workspaces = (await workspaceRegistry.listWorkspacesAsync())
+				.filter((workspace) => !workspace.isTemp && !workspace.id.startsWith("channel-") && workspace.id !== body.workspaceId);
+			const draft = await proposeWorkspaceDraft(body.description, getLoadedSkills().skills, workspaces, completePromptOnce);
+			json(res, 200, draft);
+		} catch {
+			json(res, 503, { error: "Workspace draft generation is unavailable" });
+		}
+		return true;
+	}
+
 	if (method === "GET" && url === "/api/workspaces") {
 		const tenant = requireRequestTenant(req);
 		if (tenant && !tenantStore) throw new Error("Tenant store is required for an authenticated request");
