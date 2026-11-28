@@ -66,6 +66,7 @@ beforeEach(() => {
 		installSkillZip: () => { throw new Error("not used"); },
 		installSkillMarkdown: () => { throw new Error("not used"); },
 		importWorkspaceZip: () => { throw new Error("not used"); },
+		listSkillLibrary: async () => [],
 		scheduleSkillsReload: () => undefined,
 		durableSessions: {
 			get: (_req: unknown, id: string) => id === sessionId ? { id, messageCount: 2 } : undefined,

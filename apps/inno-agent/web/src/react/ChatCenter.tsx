@@ -1562,6 +1562,9 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 						void handleWorkspaceChange({ kind: "workspace", workspaceId });
 						inputRef.current?.focus();
 					}}
+					onOpenSession={(sessionId) => {
+						void sessionsStore.openSession(sessionId);
+					}}
 					onCreate={() => setConfigurationWorkspace("new")}
 					onEdit={setConfigurationWorkspace} />}
 			/>
