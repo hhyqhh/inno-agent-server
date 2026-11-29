@@ -479,20 +479,43 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 		}
 	}, [isWelcome, wsMode, wsExistingId, sessions.preselectedWorkspaceId]);
 
+	const stickToBottomFrameRef = useRef<number | null>(null);
 	const stickToBottomNow = useCallback(() => {
 		if (chat.isLoadingHistory || !shouldStickToBottomRef.current) return;
 		const scroll = scrollRef.current;
 		if (scroll) scroll.scrollTop = scroll.scrollHeight;
 	}, [chat.isLoadingHistory]);
 
+	// Coalesce ResizeObserver bottom-pinning to one rAF per frame so streaming
+	// height growth never triggers synchronous layout thrashing inside the
+	// observer callback.
+	const scheduleStickToBottom = useCallback(() => {
+		if (chat.isLoadingHistory || !shouldStickToBottomRef.current) return;
+		if (stickToBottomFrameRef.current !== null) return;
+		if (typeof requestAnimationFrame !== "function") {
+			stickToBottomNow();
+			return;
+		}
+		stickToBottomFrameRef.current = requestAnimationFrame(() => {
+			stickToBottomFrameRef.current = null;
+			stickToBottomNow();
+		});
+	}, [chat.isLoadingHistory, stickToBottomNow]);
+
 	useEffect(() => {
 		const el = scrollRef.current;
 		const content = el?.querySelector<HTMLElement>("[data-conversation-content]");
 		if (!el || !content) return;
-		const observer = new ResizeObserver(stickToBottomNow);
+		const observer = new ResizeObserver(scheduleStickToBottom);
 		observer.observe(content);
-		return () => observer.disconnect();
-	}, [stickToBottomNow, sessions.currentSessionId]);
+		return () => {
+			observer.disconnect();
+			if (stickToBottomFrameRef.current !== null) {
+				cancelAnimationFrame(stickToBottomFrameRef.current);
+				stickToBottomFrameRef.current = null;
+			}
+		};
+	}, [scheduleStickToBottom, sessions.currentSessionId]);
 
 	useLayoutEffect(() => {
 		shouldStickToBottomRef.current = true;
@@ -657,18 +680,26 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 
 	const isComposingRef = useRef(false);
 
+	const syncSlashDraft = useCallback((next: string) => {
+		// draftValue only drives the "/" slash-command palette. Skipping state
+		// updates for ordinary prose keeps typing from re-rendering ChatCenter
+		// and the conversation tree on every keystroke.
+		const nextSlash = slashQueryFromDraft(next) !== null ? next : "";
+		setDraftValue((prev) => (prev === nextSlash ? prev : nextSlash));
+	}, []);
+
 	const handleInput = useCallback(() => {
 		const el = inputRef.current;
 		if (!el) return;
 		draftRef.current = el.value;
-		setDraftValue(el.value);
+		syncSlashDraft(el.value);
 		setDraftHasContent(el.value.trim().length > 0);
 		// Safari drops in-progress IME composition (e.g. Chinese/Japanese input)
 		// when the textarea's height/overflow/selection is mutated mid-composition,
 		// which is what resizeInput does. Defer the resize until compositionend.
 		if (isComposingRef.current) return;
 		scheduleResizeInput();
-	}, [scheduleResizeInput]);
+	}, [scheduleResizeInput, syncSlashDraft]);
 
 	const handleCompositionStart = useCallback(() => {
 		isComposingRef.current = true;
@@ -726,10 +757,10 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 		const el = inputRef.current;
 		if (!el) return;
 		draftRef.current = el.value;
-		setDraftValue(el.value);
+		syncSlashDraft(el.value);
 		setDraftHasContent(el.value.trim().length > 0);
 		scheduleResizeInput();
-	}, [scheduleResizeInput]);
+	}, [scheduleResizeInput, syncSlashDraft]);
 
 	const rectOfChip = (chip: HTMLElement): SmartPanelState["anchor"] => {
 		const rect = chip.getBoundingClientRect();
