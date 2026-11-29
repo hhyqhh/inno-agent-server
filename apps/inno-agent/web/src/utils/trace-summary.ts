@@ -1,10 +1,9 @@
 import type { TFunction } from "i18next";
 import type { ChatTraceStep } from "../types/chat.js";
-import { isOpenStatus } from "./chat-trace.js";
 
 /**
  * WorkBuddy-style process folding. Runs of two or more consecutive process
- * steps (thinking / tool / skill) collapse into ONE line such as
+ * steps (thinking / categorized tools) collapse into ONE line such as
  * "运行校验、查看文件：2026-11.md". Everything here is a pure function of the
  * trace steps so live streaming and history replay produce the same lines.
  * The verb table is client-side by design: the model only supplies raw tool
@@ -18,6 +17,7 @@ export type TraceGroup =
 	| "modify"
 	| "command"
 	| "diagnostics"
+	| "record"
 	| "plan"
 	| "collab"
 	| "external"
@@ -64,6 +64,10 @@ const DESCRIPTORS: Record<string, ToolDescriptor> = {
 	l2_query: { group: "search", action: "wikiQuery", icon: "search", objectFields: ["query", "question"] },
 	l2_archive: { group: "modify", action: "archive", icon: "modify", objectFields: ["title", "path", "source"] },
 	l2_lint: { group: "diagnostics", action: "lints", icon: "search", objectFields: [] },
+	assess_learning_prerequisites: { group: "diagnostics", action: "lints", icon: "search", objectFields: [] },
+	record_learning_event: { group: "record", action: "write", icon: "modify", objectFields: [] },
+	record_learning_evidence: { group: "record", action: "write", icon: "modify", objectFields: [] },
+	create_practice_lab: { group: "modify", action: "create", icon: "modify", objectFields: ["title"] },
 	parse_document: { group: "read", action: "read", icon: "read", objectFields: PATH_FIELDS },
 	ocr_image: { group: "read", action: "read", icon: "read", objectFields: PATH_FIELDS },
 	todo: { group: "plan", action: "todo", icon: "plan", objectFields: [] },
@@ -71,6 +75,7 @@ const DESCRIPTORS: Record<string, ToolDescriptor> = {
 	office_create_document: { group: "modify", action: "create", icon: "modify", objectFields: PATH_FIELDS },
 	office_edit_document: { group: "modify", action: "edit", icon: "modify", objectFields: PATH_FIELDS },
 	office_open_document: { group: "read", action: "open", icon: "read", objectFields: PATH_FIELDS },
+	office_engine_status: { group: "diagnostics", action: "lints", icon: "read", objectFields: [] },
 	office_render_document: { group: "diagnostics", action: "render", icon: "read", objectFields: PATH_FIELDS },
 	use_skill: { group: "other", action: "skill", icon: "skill", objectFields: ["name", "skill"] },
 };
@@ -80,7 +85,7 @@ const UNKNOWN: ToolDescriptor = { group: "other", action: "run", icon: "wrench",
 function descriptorFor(toolName: string | undefined): { descriptor: ToolDescriptor; known: boolean } {
 	const name = toolName?.trim().toLowerCase() ?? "";
 	const direct = DESCRIPTORS[name];
-	if (direct) return { descriptor: direct, known: true };
+	if (direct && Object.hasOwn(DESCRIPTORS, name)) return { descriptor: direct, known: true };
 	if (name.startsWith("mcp_") || name.startsWith("mcp__")) {
 		return { descriptor: { group: "external", action: "mcpCall", icon: "wrench", objectFields: ["toolName", "tool", "uri", "query"] }, known: true };
 	}
@@ -184,6 +189,7 @@ const GROUP_FALLBACKS: Record<TraceGroup, { verb: string; topic: string; noTopic
 	modify: { verb: "修改", topic: "修改{{topic}}", noTopic: "修改文件" },
 	command: { verb: "运行校验", topic: "运行 {{topic}}", noTopic: "运行命令" },
 	diagnostics: { verb: "检查诊断", topic: "检查 {{topic}}", noTopic: "检查诊断" },
+	record: { verb: "记录学习", topic: "记录 {{topic}}", noTopic: "记录学习进展" },
 	plan: { verb: "整理计划", topic: "整理 {{topic}} 计划", noTopic: "整理计划" },
 	collab: { verb: "协作分派", topic: "协作处理{{topic}}", noTopic: "协作分派" },
 	external: { verb: "调用服务", topic: "获取 {{topic}}", noTopic: "调用外部服务" },
@@ -317,10 +323,6 @@ export function foldTraceFlow(
 	isTextStep: (step: ChatTraceStep) => boolean,
 ): TraceFlowItem[] {
 	const items: TraceFlowItem[] = [];
-	let lastTextPosition = -1;
-	flow.forEach((entry, position) => {
-		if (isTextStep(entry.step)) lastTextPosition = position;
-	});
 	let run: IndexedTraceStep[] = [];
 	let runEnd = -1;
 	const flush = () => {
@@ -332,20 +334,20 @@ export function foldTraceFlow(
 	flow.forEach((entry, position) => {
 		if (isFoldableTraceStep(entry.step)) {
 			run.push(entry);
-			runEnd = position;
-			return;
+		} else {
+			// Only the structural tail can roll. Open members in an earlier group
+			// must not keep that group's preview active past an independent row.
+			flush(false);
+			items.push({ type: "step", ...entry });
 		}
-		flush();
-		items.push({ type: "step", ...entry });
-	});
-	flush();
+	}
+	flush(!hasTrailingContent);
 	return items;
 }
 
-/** `5m44s`, `<1s`, `42s`, `1h5m`. Same in every locale, like WorkBuddy. */
+/** `5m44s`, `1s`, `42s`, `1h5m`. Same in every locale, like WorkBuddy. */
 export function formatCompactDuration(durationMs: number): string {
-	if (durationMs < 1_000) return "<1s";
-	const totalSeconds = Math.round(durationMs / 1_000);
+	const totalSeconds = Math.max(1, Math.round(durationMs / 1_000));
 	const hours = Math.floor(totalSeconds / 3_600);
 	const minutes = Math.floor((totalSeconds % 3_600) / 60);
 	const seconds = totalSeconds % 60;

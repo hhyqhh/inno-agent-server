@@ -120,7 +120,7 @@ export async function* streamSSE<T>(url: string, body: unknown, signal?: AbortSi
 	if (!res.ok) {
 		notifyUnauthorized(res);
 		const errBody = await res.json().catch(() => ({}));
-		throw new ApiError(res.status, (errBody as Record<string, string>).error || res.statusText);
+		throw new ApiError(res.status, (errBody as Record<string, string>).error || res.statusText, errBody as Record<string, unknown>);
 	}
 	yield* readSSEStream<T>(res, signal);
 }
@@ -148,7 +148,7 @@ export async function* streamSSEGet<T>(url: string, signal?: AbortSignal, option
 	if (!res.ok) {
 		notifyUnauthorized(res);
 		const errBody = await res.json().catch(() => ({}));
-		throw new ApiError(res.status, (errBody as Record<string, string>).error || res.statusText);
+		throw new ApiError(res.status, (errBody as Record<string, string>).error || res.statusText, errBody as Record<string, unknown>);
 	}
 	yield* readSSEStream<T>(res, signal);
 }

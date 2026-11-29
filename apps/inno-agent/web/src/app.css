@@ -1,3 +1,8 @@
+/* Entry stylesheet for InnoAgent Web UI.
+ * Keep this file as an import-only manifest: do not append feature rules here.
+ * New modules should co-locate their own CSS or add rules to the matching domain
+ * file under ./styles/ (preserving the cascade order below).
+ */
 @import "@earendil-works/pi-web-ui/app.css";
 @import "streamdown/styles.css";
 @import "katex/dist/katex.min.css";

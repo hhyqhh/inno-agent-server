@@ -5,7 +5,6 @@ import {
 	compressObject,
 	foldTraceFlow,
 	formatCompactDuration,
-	isFoldableTraceStep,
 	summarizeTraceRun,
 } from "./trace-summary.js";
 
@@ -84,12 +83,11 @@ describe("compressObject", () => {
 });
 
 describe("foldTraceFlow", () => {
-	const isText = (step: ChatTraceStep) => step.kind === "progress" || step.kind === "answer";
 	const flow = (steps: ChatTraceStep[]) => steps.map((step, index) => ({ step, index }));
 	const shape = (items: ReturnType<typeof foldTraceFlow>) => items.map((item) => item.type === "run" ? `run${item.members.length}` : "step");
 
 	it("never merges a single step", () => {
-		expect(shape(foldTraceFlow(flow([tool("bash")]), true, isText))).toEqual(["step"]);
+		expect(shape(foldTraceFlow(flow([tool("bash")]), true))).toEqual(["step"]);
 	});
 
 	it("folds every run of two or more once the turn is finished", () => {
@@ -115,7 +113,8 @@ describe("foldTraceFlow", () => {
 
 describe("formatCompactDuration", () => {
 	it("matches the WorkBuddy format", () => {
-		expect(formatCompactDuration(400)).toBe("<1s");
+		expect(formatCompactDuration(0)).toBe("1s");
+		expect(formatCompactDuration(400)).toBe("1s");
 		expect(formatCompactDuration(42_000)).toBe("42s");
 		expect(formatCompactDuration(344_000)).toBe("5m44s");
 		expect(formatCompactDuration(300_000)).toBe("5m");

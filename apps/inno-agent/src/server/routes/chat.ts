@@ -139,6 +139,23 @@ export async function handleChatRoutes(
 		return true;
 	}
 
+	if (method === "GET" && url === "/api/chat/queue") {
+		streamRegistry.cleanupExpiredTurns();
+		const blocker = getQueueBlocker?.() ?? null;
+		const active = streamRegistry.listActive().map((state) => ({
+			sessionId: state.sessionId,
+			turnId: state.turnId,
+			status: state.status as "queued" | "running",
+			questionPending: blocker?.turnId === state.turnId
+				? blocker.questionPending
+				: Boolean(state.pendingQuestion),
+			promptPreview: state.inputSnapshot.prompt.trim().slice(0, 80),
+			createdAt: state.createdAt,
+		}));
+		json(res, 200, { active });
+		return true;
+	}
+
 	const chatEventsMatch = matchRoute("GET", method, url, "/api/chat/events/:id");
 	if (chatEventsMatch) {
 		const sessionId = chatEventsMatch.id;

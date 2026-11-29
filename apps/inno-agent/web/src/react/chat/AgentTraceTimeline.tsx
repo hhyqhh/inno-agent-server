@@ -47,10 +47,16 @@ import {
 export interface AgentTraceTimelineProps {
 	steps: ChatTraceStep[];
 	isSending?: boolean;
+	isQueued?: boolean;
 	startedAt?: string | null;
 	finishedAt?: string | null;
 	error?: string;
 	terminalState?: ChatTraceTerminalState;
+	foldOriginalQuestionStatus?: boolean;
+	resumedQuestionTurn?: boolean;
+	questionCancelled?: boolean;
+	interruptedAt?: string | number;
+	headerActions?: ReactNode;
 	onOpenSkill?: (skillName: string) => void;
 	/** Render text records in their original position among process records. */
 	showText?: boolean;
@@ -638,13 +644,27 @@ function TraceRunRow({ members, expanded, onToggle, t, children }: {
 	);
 }
 
+// Live-to-settled pacing: after a live turn finishes streaming, hold a brief
+// breathing pause before simultaneously collapsing process rows and revealing
+// the "已完成" header so the total height changes monotonically in one smooth
+// transition instead of pulling prose up and then pushing it back down.
+const SETTLE_BREATHING_MS = 240;
+
+type SettlePhase = "idle" | "breathing" | "header";
+
 export function AgentTraceTimeline({
 	steps,
 	isSending = false,
+	isQueued = false,
 	startedAt,
 	finishedAt,
 	error,
 	terminalState,
+	foldOriginalQuestionStatus = false,
+	resumedQuestionTurn = false,
+	questionCancelled = false,
+	interruptedAt,
+	headerActions,
 	onOpenSkill,
 	showText = false,
 	liveBodies = false,
@@ -657,6 +677,9 @@ export function AgentTraceTimeline({
 	const [, setClock] = useState(0);
 	const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 	const [processExpansionOverride, setProcessExpansionOverride] = useState<boolean | null>(null);
+	const wasLiveRef = useRef(isSending);
+	if (isSending) wasLiveRef.current = true;
+	const [settlePhase, setSettlePhase] = useState<SettlePhase>(() => (isSending ? "idle" : "header"));
 	const processListId = useId();
 
 	useEffect(() => {
@@ -766,13 +789,19 @@ export function AgentTraceTimeline({
 					/>
 				) : null}
 				{pendingQuestionIndex === index ? (
-					<div className="inno-trace-questionnaire">
+					<div className="inno-trace-questionnaire inno-trace-questionnaire--pending">
 						{pendingQuestion!.card}
 					</div>
 				) : null}
 				{questionnaire ? (
 					<div className="inno-trace-questionnaire">
-						<AnsweredQuestionCard questionnaire={questionnaire.questionnaire} />
+						<AnsweredQuestionCard
+							questionnaire={questionnaire.questionnaire}
+							restored={questionnaire.restored}
+							createdAt={questionnaire.createdAt}
+							collapsible
+							autoCollapse={autoCollapseQuestions}
+						/>
 					</div>
 				) : null}
 			</Fragment>
@@ -824,6 +853,11 @@ export function AgentTraceTimeline({
 				)
 			) : null}
 			<div id={processListId} className={showText ? "inno-trace-flow" : "inno-trace-list"} role="list">
+				{foldOriginalQuestionStatus && !questionCancelled ? (
+					<TraceCollapsible open={processExpanded}>
+						<div className="inno-trace-work-status">{workStatusContent}</div>
+					</TraceCollapsible>
+				) : null}
 				{renderedFlow}
 				{pendingQuestion && pendingQuestionIndex < 0 ? (
 					<>
@@ -836,7 +870,7 @@ export function AgentTraceTimeline({
 							t={t}
 							onOpenSkill={onOpenSkill}
 						/>
-						<div className="inno-trace-questionnaire">
+						<div className="inno-trace-questionnaire inno-trace-questionnaire--pending">
 							{pendingQuestion.card}
 						</div>
 					</>
@@ -848,7 +882,13 @@ export function AgentTraceTimeline({
 				) : null}
 				{showText ? answeredQuestionnaires.filter((view) => !matchedQuestionnaireIds.has(view.tool.toolCallId)).map((view) => (
 					<div className="inno-trace-questionnaire" key={`questionnaire:${view.tool.toolCallId}`}>
-						<AnsweredQuestionCard questionnaire={view.questionnaire} />
+						<AnsweredQuestionCard
+							questionnaire={view.questionnaire}
+							restored={view.restored}
+							createdAt={view.createdAt}
+							collapsible
+							autoCollapse={autoCollapseQuestions}
+						/>
 					</div>
 				)) : null}
 				{trailingCard ? (
