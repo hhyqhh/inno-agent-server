@@ -595,3 +595,4 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 }
 
 export const sessionsStore = new SessionsStoreImpl();
+chatStore.bindSessionsBridge?.(sessionsStore);

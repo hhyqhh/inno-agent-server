@@ -1,5 +1,5 @@
 import { EventEmitter } from "./event-emitter.js";
-import { DESKTOP_SIDEBAR_CONTENT_WIDTH, fitPanelLayout, getEffectiveSidebarWidth, resolveWorkspaceModeForViewport, WORKSPACE_DEFAULT_WIDTH } from "./app-layout.js";
+import { DESKTOP_SIDEBAR_CONTENT_WIDTH, fitPanelLayout, getEffectiveSidebarWidth, resolveWorkspaceModeForViewport, WORKSPACE_DEFAULT_WIDTH, type WorkspaceMode } from "./app-layout.js";
 import { syncNavigationHistory } from "./navigation-history.js";
 
 /**

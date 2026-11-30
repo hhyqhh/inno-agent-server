@@ -1,8 +1,6 @@
 import {
 	useUITransition,
 	Spinner,
-	ContextMenu,
-	type ContextMenuItem,
 	Button,
 	IconButton,
 	Input,
@@ -13,7 +11,6 @@ import {
 	DropdownMenuActionItem,
 	Collapsible,
 	DropdownMenuContent,
-	DropdownMenuLabel,
 	DropdownMenuOptionItem,
 	DropdownMenuRadioGroup,
 	DropdownMenuSeparator,
@@ -23,8 +20,7 @@ import {
 	ResizeHandle,
 	type ResizePoint,
 } from "./ui/index.js";
-import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type ReactNode, type RefObject } from "react";
-import { createPortal } from "react-dom";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useDragDropManager } from "react-dnd";
 import { useTranslation } from "react-i18next";
 import { motion, AnimatePresence } from "motion/react";
@@ -65,8 +61,6 @@ import { chatStore } from "../stores/chat-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
-import { themeStore } from "../stores/theme-store.js";
-import { setLocale } from "../i18n/index.js";
 import type { WorkspaceMeta } from "../api/workspaces.js";
 import { triggerDownload } from "../api/workspace.js";
 import type { SessionChannel, SessionMeta } from "../api/sessions.js";

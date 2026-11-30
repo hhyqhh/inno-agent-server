@@ -1,4 +1,4 @@
-import { forwardRef, lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, lazy, memo, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Check, Copy, Download, Save, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { saveWorkspaceFileBinary, triggerDownload, workspaceFileUrl } from "../../api/workspace.js";
@@ -13,7 +13,7 @@ const XlsxEditor = lazy(() => import("./XlsxEditor.js"));
 
 export interface OfficeSessionHandle { requestCloseTab(): boolean }
 
-export const OfficeEditorSession = forwardRef<OfficeSessionHandle, {
+export const OfficeEditorSession = memo(forwardRef<OfficeSessionHandle, {
     file: WorkspaceFileDetail; workspaceId: string | null; active: boolean; onClose(): void;
 }>(function OfficeEditorSession({ file, workspaceId, active, onClose }, ref) {
     const { t } = useTranslation();
@@ -94,7 +94,7 @@ export const OfficeEditorSession = forwardRef<OfficeSessionHandle, {
 
     const limits = t(file.format === "pptx" ? "officeEditor.pptxLimits" : "officeEditor.xlsxLimits");
     return <>
-        <div className={`absolute inset-0 flex flex-col ${active ? "" : "invisible"}`} inert={!active || undefined} aria-hidden={!active || undefined}>
+        <div className={`inno-editor-layer absolute inset-0 flex flex-col ${active ? "" : "invisible"}`} inert={!active || undefined} aria-hidden={!active || undefined}>
             <WorkspaceFileBar name={file.name} path={file.path}>
                 <span role="status" className="inno-office-save-state">{saving ? <><Spinner size={14} />{t("officeEditor.saving")}</> : dirty ? t("officeEditor.unsaved") : savedPath ? <><Check size={14} />{t("officeEditor.copySaved")}</> : null}</span>
                 <Button variant="ghost" size="xs" aria-label={t("officeEditor.saveCopy")} disabled={!ready || saving} onClick={() => void save()}><Save size={14} /><span className="inno-filebar-action-label">{t("officeEditor.saveCopy")}</span></Button>
@@ -121,4 +121,4 @@ export const OfficeEditorSession = forwardRef<OfficeSessionHandle, {
             </div>
         </Dialog> : null}
     </>;
-});
+}));

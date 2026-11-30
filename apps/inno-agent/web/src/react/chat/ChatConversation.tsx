@@ -446,6 +446,15 @@ export const ChatConversation = memo(function ChatConversation({
 		() => new Map(conversationTurns.map((turn) => [turn.startMessageIndex, turn.index])),
 		[conversationTurns],
 	);
+	const turnStartByMessageIndex = useMemo(() => {
+		const map = new Map<number, number>();
+		for (const turn of conversationTurns) {
+			for (let index = turn.startMessageIndex; index <= turn.endMessageIndex; index += 1) {
+				map.set(index, turn.startMessageIndex);
+			}
+		}
+		return map;
+	}, [conversationTurns]);
 	const lastAssistantMessageIndexes = useMemo(() => {
 		const indexes = new Set<number>();
 		for (const turn of conversationTurns) {
@@ -619,7 +628,12 @@ export const ChatConversation = memo(function ChatConversation({
 			// Aggregate once so repeated saves produce a single final card.
 			const owner = [...traceTurnPresentation.actionOwnerIndexes].find((index) => index >= turn.startMessageIndex && index <= turn.endMessageIndex)
 				?? [...lastAssistantMessageIndexes].find((index) => index >= turn.startMessageIndex && index <= turn.endMessageIndex);
-			if (owner !== undefined) result.set(owner, officeDeliverables(messages, activeWorkspaceId));
+			if (owner !== undefined) {
+				const files = officeDeliverables(messages, activeWorkspaceId);
+				// Omit empty arrays so rows fall back to the shared EMPTY_DOCUMENTS
+				// constant and keep React.memo intact when new turns are appended.
+				if (files.length > 0) result.set(owner, files);
+			}
 		}
 		return result;
 	}, [chat.messages, conversationTurns, activeWorkspaceId, traceTurnPresentation, lastAssistantMessageIndexes]);
@@ -656,7 +670,7 @@ export const ChatConversation = memo(function ChatConversation({
 					onScroll={onScroll}
 					className="chat-scroll h-full min-h-0 overflow-y-scroll px-4 pt-4"
 				>
-					<div ref={historyContentRef} data-conversation-content className="mx-auto flex min-w-0 max-w-[780px] flex-col gap-3">
+					<div ref={historyContentRef} data-conversation-content data-edit-disabled={chat.isSending || chat.pendingQuestion ? "true" : undefined} className="mx-auto flex min-w-0 max-w-[780px] flex-col gap-3">
 						{showHistoryLoading && chat.isLoadingHistory && chat.messages.length === 0 ? (
 							<div className="flex h-full flex-col items-center justify-center pt-20 text-[var(--inno-text-muted)]">
 								<Spinner size={20} className="mb-3 text-[var(--inno-border-strong)]" />
