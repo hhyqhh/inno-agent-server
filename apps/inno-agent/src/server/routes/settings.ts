@@ -7,6 +7,10 @@ import {
 	type InnoModelConfig,
 	type InnoSmartInputConfig,
 } from "../../config.js";
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import type { Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
+import { resolveThinkingSpec, thinkingLabel, type ThinkingLabel, type ThinkingLevel } from "../../shared/model-thinking-catalog.js";
+import { manualThinkingLevelMap, parseThinkingLevel } from "../../shared/thinking-settings.js";
 import { logger } from "../../logger.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { requireRequestTenant } from "../../tenants/http.js";
@@ -42,25 +46,96 @@ function maskSecret(value: string | undefined): string {
 	return value ? `****${value.slice(-4)}` : "";
 }
 
-function providerModelToRuntimeModel(model: InnoModelConfig, provider: string, baseUrl: string) {
+function providerModelToRuntimeModel(model: InnoModelConfig, provider: string, baseUrl: string, api?: string) {
 	return {
 		id: model.id,
 		name: model.name,
 		provider,
 		reasoning: model.reasoning,
 		thinkingLevel: model.thinkingLevel,
+		chatThinkingLevel: model.chatThinkingLevel,
 		input: model.input,
 		contextWindow: model.contextWindow,
 		maxTokens: model.maxTokens,
 		baseUrl,
+		api,
+		...describeThinkingLevels(model, { baseUrl, api }),
 	};
+}
+
+/**
+ * Slider stops for a model as the SDK will actually accept them. A registered
+ * runtime model already carries its level map; a configured-only model is
+ * resolved through the thinking catalog, keeping the legacy manual opt-in for
+ * models the catalog does not know. `thinkingLabels` holds only stops whose
+ * display name differs from the level itself.
+ */
+function describeThinkingLevels(
+	model: { id: string; reasoning: boolean; thinkingLevel?: ModelThinkingLevel },
+	target: { baseUrl?: string; api?: string },
+	runtimeModel?: Model<any>,
+): { thinkingLevels: ThinkingLevel[]; thinkingLabels: Partial<Record<ThinkingLevel, ThinkingLabel>> } {
+	const spec = resolveThinkingSpec(model.id, target);
+	const map = runtimeModel?.thinkingLevelMap ?? spec?.map ?? manualThinkingLevelMap(model.thinkingLevel);
+	const levels = getSupportedThinkingLevels(runtimeModel ?? ({ reasoning: model.reasoning, thinkingLevelMap: map } as Model<any>));
+	const thinkingLabels: Partial<Record<ThinkingLevel, ThinkingLabel>> = {};
+	for (const level of levels) {
+		const label = spec ? thinkingLabel(spec, level) : level;
+		if (label !== level) thinkingLabels[level] = label;
+	}
+	return { thinkingLevels: levels, thinkingLabels };
 }
 
 function buildSafeSettings(config: InnoConfig) {
 	// Durable sessions pin their own model, so the settings view is derived only
 	// from the persisted config; there is no process-wide "current model".
 	const configuredModels = Object.entries(config.providers).flatMap(([providerId, providerConfig]) =>
-		providerConfig.models.map((model) => providerModelToRuntimeModel(model, providerId, providerConfig.baseUrl)),
+		providerConfig.models.map((model) => providerModelToRuntimeModel(model, providerId, providerConfig.baseUrl, providerConfig.api)),
+	);
+	// Pin configured models to their config.providers order so cold-start
+	// fallback (configuredModels) and post-init registry reads (getAvailableModels)
+	// never reorder the model picker mid-session.
+	const configuredOrder = new Map<string, number>();
+	configuredModels.forEach((model, index) => {
+		const key = `${model.provider}\0${model.id}`;
+		if (!configuredOrder.has(key)) configuredOrder.set(key, index);
+	});
+	const sourceModels = session ? getAvailableModels() : configuredModels;
+	const orderedModels = sourceModels
+		.map((model, index) => ({ model, index, rank: configuredOrder.get(`${model.provider}\0${model.id}`) }))
+		.sort((a, b) => {
+			if (a.rank !== undefined && b.rank !== undefined) return a.rank - b.rank;
+			if (a.rank !== undefined) return -1;
+			if (b.rank !== undefined) return 1;
+			return a.index - b.index;
+		})
+		.map((entry) => entry.model);
+	const availableModels = orderedModels.map((model) => {
+		const configured = config.providers[model.provider]?.models.find((m) => m.id === model.id);
+		return {
+			id: model.id,
+			name: model.name,
+			provider: model.provider,
+			reasoning: model.reasoning,
+			thinkingLevel: configured?.thinkingLevel,
+			chatThinkingLevel: configured?.chatThinkingLevel,
+			input: model.input,
+			contextWindow: model.contextWindow,
+			maxTokens: model.maxTokens,
+			baseUrl: model.baseUrl,
+			// Only a registered runtime model carries the level map the SDK sees.
+			...describeThinkingLevels(configured ?? { id: model.id, reasoning: model.reasoning }, model, session ? (model as Model<any>) : undefined),
+		};
+	});
+
+	// When config explicitly has no selected default model (e.g. after deleting
+	// the active model), report empty strings instead of falling back to a stale
+	// runtime session model.
+	const hasConfigDefault = Boolean(config.defaultProvider && config.defaultModel);
+	const runtimeMatchesConfigured = Boolean(
+		hasConfigDefault &&
+			currentModel &&
+			config.providers[currentModel.provider]?.models.some((m) => m.id === currentModel.id),
 	);
 	const availableModels = configuredModels;
 

@@ -1,5 +1,5 @@
 import { forwardRef, lazy, memo, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { Check, Copy, Download, Save, X } from "lucide-react";
+import { AlertTriangle, Check, Copy, Download, Save, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { saveWorkspaceFileBinary, triggerDownload, workspaceFileUrl } from "../../api/workspace.js";
 import { workspaceStore, previewTabKey } from "../../stores/workspace-store.js";

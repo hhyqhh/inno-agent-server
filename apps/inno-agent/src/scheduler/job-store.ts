@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { appendJsonl, readJson, readJsonlTail, writeJson, ensureDir } from "../storage/file-store.js";

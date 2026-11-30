@@ -623,7 +623,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 		return (
 			<motion.div
 				className="flex justify-end"
-				initial={{ opacity: 0 }}
+				initial={animateEntry ? { opacity: 0 } : false}
 				animate={{ opacity: 1 }}
 				transition={{ duration: 0.25, ease: "easeOut" }}
 			>

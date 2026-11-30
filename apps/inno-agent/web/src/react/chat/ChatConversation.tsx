@@ -331,12 +331,19 @@ export const ChatConversation = memo(function ChatConversation({
 	}, [chat.isLoadingHistory, chat.messages.length]);
 	const conversationTurns = useMemo(() => buildConversationTurns(chat.messages), [chat.messages]);
 	const firstMessage = chat.messages[0];
+	// Derive the progressive history window scope from the loaded message list
+	// itself (not sessionsStore.currentSessionId, which updates one render before
+	// chatStore swaps messages on session switch). Using renderKey keeps the
+	// scope stable when an optimistic first user message turns canonical.
+	const historyScopeKey = firstMessage
+		? (firstMessage.renderKey ?? firstMessage.entryId ?? firstMessage.timestamp)
+		: null;
 	// Keep room for the resumed stream's own Markdown and layout work.
 	const historyBatchSize = chat.isSending || chat.jobStreamInCurrentSession ? LIVE_HISTORY_TURNS_PER_FRAME : HISTORY_TURNS_PER_FRAME;
 	const initialFirstTurn = Math.max(0, conversationTurns.length - historyBatchSize);
-	const [historyWindow, setHistoryWindow] = useState({ firstMessage, firstTurn: initialFirstTurn });
-	if (historyWindow.firstMessage !== firstMessage) {
-		setHistoryWindow({ firstMessage, firstTurn: initialFirstTurn });
+	const [historyWindow, setHistoryWindow] = useState({ scopeKey: historyScopeKey, firstTurn: initialFirstTurn });
+	if (historyWindow.scopeKey !== historyScopeKey) {
+		setHistoryWindow({ scopeKey: historyScopeKey, firstTurn: initialFirstTurn });
 	}
 	const firstVisibleTurn = Math.min(historyWindow.firstTurn, Math.max(0, conversationTurns.length - 1));
 	const firstVisibleMessage = conversationTurns[firstVisibleTurn]?.startMessageIndex ?? 0;
@@ -348,12 +355,12 @@ export const ChatConversation = memo(function ChatConversation({
 		searchHighlightRef.current = null;
 	}, []);
 	useLayoutEffect(() => clearSearchHighlight, [clearSearchHighlight, sessionId]);
-	const prependAnchorRef = useRef<{ firstMessage: ChatMessage | undefined; firstTurn: number; element: Element } | null>(null);
+	const prependAnchorRef = useRef<{ scopeKey: unknown; firstTurn: number; element: Element } | null>(null);
 	useLayoutEffect(() => {
 		const anchor = prependAnchorRef.current;
 		const scroll = scrollRef.current;
 		const content = historyContentRef.current;
-		if (!anchor || anchor.firstMessage !== firstMessage || anchor.firstTurn !== firstVisibleTurn || !scroll || !content) return;
+		if (!anchor || anchor.scopeKey !== historyScopeKey || anchor.firstTurn !== firstVisibleTurn || !scroll || !content) return;
 		prependAnchorRef.current = null;
 		if (anchor.element.parentElement === content) {
 			// The previous first row starts at the lane's top. Read its new
@@ -362,7 +369,7 @@ export const ChatConversation = memo(function ChatConversation({
 			const prependedHeight = anchor.element.getBoundingClientRect().top - content.getBoundingClientRect().top;
 			scroll.scrollTop += prependedHeight;
 		}
-	}, [firstMessage, firstVisibleTurn, scrollRef]);
+	}, [historyScopeKey, firstVisibleTurn, scrollRef]);
 	useEffect(() => {
 		if (firstVisibleTurn === 0) return;
 		// Mount the newest turns first. Give the browser a paint before
@@ -373,8 +380,8 @@ export const ChatConversation = memo(function ChatConversation({
 				frame = requestAnimationFrame(() => {
 					const nextTurn = Math.max(0, firstVisibleTurn - historyBatchSize);
 					const element = historyContentRef.current?.firstElementChild;
-					prependAnchorRef.current = element ? { firstMessage, firstTurn: nextTurn, element } : null;
-					setHistoryWindow({ firstMessage, firstTurn: nextTurn });
+					prependAnchorRef.current = element ? { scopeKey: historyScopeKey, firstTurn: nextTurn, element } : null;
+					setHistoryWindow({ scopeKey: historyScopeKey, firstTurn: nextTurn });
 				});
 			});
 		};
@@ -388,7 +395,7 @@ export const ChatConversation = memo(function ChatConversation({
 			if (frame !== undefined) cancelAnimationFrame(frame);
 			prependAnchorRef.current = null;
 		};
-	}, [firstMessage, firstVisibleTurn, historyBatchSize, initialFirstTurn]);
+	}, [historyScopeKey, firstVisibleTurn, historyBatchSize, initialFirstTurn]);
 	useEffect(() => {
 		const content = historyContentRef.current;
 		if (!searchTarget || !content || sessionOpening || chat.isLoadingHistory) return;

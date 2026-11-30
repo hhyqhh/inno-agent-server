@@ -146,12 +146,12 @@ const STREAMING_ANIMATION = {
 	animation: "fadeIn",
 	duration: 180,
 	easing: "ease-out",
-	// Provider chunks can contain a full sentence. Animate individual
-	// characters so a large final delta still reads as continuous output
-	// instead of appearing as one opaque block.
-	sep: "char",
+	// Word granularity keeps per-block span counts bounded; sep: "char" wrapped
+	// every character of the active block into a separate animated <span> and
+	// caused React diff + layout frame drops on every 40ms streaming flush.
+	sep: "word",
 	stagger: 18,
-	maxBacklogMs: 320,
+	maxBacklogMs: 280,
 } as const;
 const MERMAID_OPTIONS = {
 	config: {
@@ -163,7 +163,7 @@ const MERMAID_OPTIONS = {
 } as const;
 const MAX_ANIMATED_CONTENT_LENGTH = 64 * 1024;
 
-export function MarkdownRuntime({ content, streaming = false, animate, compact = false, plainCode = false, className, mermaidPlugin }: MarkdownRuntimeProps) {
+export const MarkdownRuntime = memo(function MarkdownRuntime({ content, streaming = false, animate, compact = false, plainCode = false, className, mermaidPlugin }: MarkdownRuntimeProps) {
 	const { t } = useTranslation();
 	const renderId = useId().replace(/[^a-zA-Z0-9_-]/g, "") || "md";
 	const mathSingleDollar = useStoreSnapshot(settingsStore, () => settingsStore.settings?.ui?.mathSingleDollar === true);
@@ -222,9 +222,9 @@ export function MarkdownRuntime({ content, streaming = false, animate, compact =
 			icons={STREAMDOWN_ICON_OVERRIDES}
 			translations={translations}
 			mermaid={MERMAID_OPTIONS}
-			className={`inno-markdown${compact ? " inno-markdown--compact" : ""}${className ? ` ${className}` : ""}`}
+			className={`inno-markdown${streaming ? " inno-markdown--streaming" : ""}${compact ? " inno-markdown--compact" : ""}${className ? ` ${className}` : ""}`}
 		>
 			{content}
 		</Streamdown>
 	);
-}
+});

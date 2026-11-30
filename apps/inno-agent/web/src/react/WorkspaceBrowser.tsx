@@ -1,8 +1,8 @@
-import { createContext, lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type RefObject } from "react";
+import { createContext, lazy, memo, Suspense, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { DragDropManager } from "dnd-core";
 import { Tree, type NodeRendererProps, type TreeApi, type CreateHandler, type RenameHandler, type DeleteHandler, type MoveHandler } from "react-arborist";
-import { RefreshCw, FileText, FileType, Globe, File, FolderOpen, Folder, Pencil, Save, X, PanelLeftClose, PanelLeftOpen, Sparkles, Download, ExternalLink, Presentation, FileSpreadsheet, Check, ListChecks, Trash2, Search, ChevronRight } from "lucide-react";
+import { AlertTriangle, RefreshCw, FileText, FileType, Globe, File, FolderOpen, Folder, Pencil, Save, X, PanelLeftClose, PanelLeftOpen, Sparkles, Download, ExternalLink, Presentation, FileSpreadsheet, Check, ListChecks, Trash2, Search, ChevronRight } from "lucide-react";
 import { workspaceStore, isStartTabKey, previewTabKey } from "../stores/workspace-store.js";
 import { WorkspaceStartPage } from "./WorkspaceStartPage.js";
 import { workspaceFileUrl, workspaceFolderZipUrl, triggerDownload } from "../api/workspace.js";
@@ -19,9 +19,11 @@ import {
 	ContextMenu,
 	type ContextMenuItem,
 	Button,
+	ConfirmCard,
 	Dialog,
 	IconButton,
 	Input,
+	PromptButton,
 	Tooltip,
 	Spinner,
 } from "./ui/index.js";
@@ -556,19 +558,23 @@ function DeleteConfirm({ paths, onConfirm, onCancel }: { paths: string[]; onConf
 	const { t } = useTranslation();
 	const names = paths.map((p) => p.split("/").pop() || p);
 	return (
-		<Dialog label={t("files.confirmDelete", "Delete?")} className="inno-confirm-dialog w-80 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-5 shadow-xl" onClose={onCancel}>
-			<div className="mb-3 text-sm font-medium text-[var(--inno-text)]">{t("files.confirmDelete", "Delete?")}</div>
-			<div className="mb-4 text-xs text-[var(--inno-text-muted)]">
-				{names.length === 1 ? names[0] : `${names.length} items`}
-			</div>
-			<div className="flex justify-end gap-2">
-				<Button variant="secondary" size="xs" onClick={onCancel}>
-					{t("common.cancel", "Cancel")}
-				</Button>
-				<Button variant="danger" size="xs" onClick={onConfirm}>
-					{t("common.delete", "Delete")}
-				</Button>
-			</div>
+		<Dialog label={t("files.confirmDelete", "Delete?")} className="inno-prompt-dialog" onClose={onCancel}>
+			<ConfirmCard
+				className="w-[min(400px,88vw)]"
+				icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-danger)]" />}
+				title={t("files.confirmDelete", "Delete?")}
+				description={names.length === 1 ? names[0] : `${names.length} items`}
+				actions={
+					<>
+						<PromptButton variant="secondary" onClick={onCancel}>
+							{t("common.cancel", "Cancel")}
+						</PromptButton>
+						<PromptButton variant="danger" onClick={onConfirm}>
+							{t("common.delete", "Delete")}
+						</PromptButton>
+					</>
+				}
+			/>
 		</Dialog>
 	);
 }
@@ -694,7 +700,8 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 	const [selectedFileIds, setSelectedFileIds] = useState<string[]>([]);
 	const [typeFilter, setTypeFilter] = useState<ArtifactFilter>("all");
 	const [searchQuery, setSearchQuery] = useState("");
-	const showFlatList = typeFilter !== "all" || (isSidebar && searchQuery.trim().length > 0);
+	const deferredSearchQuery = useDeferredValue(searchQuery);
+	const showFlatList = typeFilter !== "all" || (isSidebar && deferredSearchQuery.trim().length > 0);
 
 	// Preview-only panes (desktop right panel) do not render the file tree, so
 	// keep them unsubscribed from tree/session/workspace churn that happens on
@@ -1022,12 +1029,12 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 	// create/rename/move stay available in the unfiltered tree view).
 	const allFiles = useMemo(() => collectFilesByExtension(arboristData), [arboristData]);
 	const filteredFiles = useMemo(() => {
-		const query = isSidebar ? searchQuery.trim().toLocaleLowerCase() : "";
+		const query = isSidebar ? deferredSearchQuery.trim().toLocaleLowerCase() : "";
 		return allFiles.filter((file) => (
 			(typeFilter === "all" || FILTER_EXTS[typeFilter].some((ext) => file.name.toLowerCase().endsWith(ext)))
 			&& (!query || file.name.toLocaleLowerCase().includes(query))
 		));
-	}, [typeFilter, allFiles, isSidebar, searchQuery]);
+	}, [typeFilter, allFiles, isSidebar, deferredSearchQuery]);
 
 	/** Open a file from the flat filtered list (mirrors the tree row click). */
 	const openArtifactFile = useCallback((path: string) => {

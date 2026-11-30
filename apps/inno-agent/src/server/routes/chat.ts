@@ -207,7 +207,13 @@ export async function handleChatRoutes(
 			void ensureDurableStreamProjection(req, durableSessions, restored, durableContext);
 		}
 		if (state.terminalEventPublished && !ended) finishResponse();
-		res.on("close", () => { clearInterval(eventsHeartbeat); unsub(); });
+		const cleanupEvents = () => {
+			ended = true;
+			clearInterval(eventsHeartbeat);
+			unsub();
+		};
+		res.on("close", cleanupEvents);
+		res.on("error", cleanupEvents);
 		return true;
 	}
 

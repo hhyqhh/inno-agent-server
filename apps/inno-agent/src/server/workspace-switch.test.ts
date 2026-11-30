@@ -6,6 +6,7 @@ import { recordWorkspaceFileAccess } from "./workspace-activity-store.js";
 import { FileStateKv } from "../tenants/state-store.js";
 import { buildWorkspaceSwitchPreview, transferWorkspaceFiles } from "./workspace-switch.js";
 import { WorkspaceRegistry } from "../workspace/workspace-registry.js";
+import { flushAllJsonWrites } from "../storage/file-store.js";
 
 let dir: string;
 let dataDir: string;

@@ -4,6 +4,7 @@ import { appStore, pageFromSearch, type AppPage, type WorkspaceMode } from "../s
 import { settingsStore } from "../stores/settings-store.js";
 import { themeStore } from "../stores/theme-store.js";
 import { DesktopWindowResizeHandles } from "./DesktopWindowResizeHandles.js";
+import { DesktopCloseConfirmModal } from "./DesktopCloseConfirmModal.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { chatStore } from "../stores/chat-store.js";
@@ -11,7 +12,6 @@ import { useStoreSnapshot } from "./hooks.js";
 import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { ChatCenter } from "./ChatCenter.js";
 import type { ConversationSearchTarget } from "./chat/chat-scroll.js";
-import { FeaturePage } from "./FeaturePage.js";
 import { SessionSidebar, startNewChat } from "./SessionSidebar.js";
 import { WorkspacePanel } from "./WorkspacePanel.js";
 import { PanelToggles } from "./PanelToggles.js";
@@ -344,7 +344,9 @@ function MainApp() {
 					{isDesktopWindow && chatVisible ? null : chatVisible ? (
 						<ChatCenter onPreviewFile={openFilePreview} terminalControl={desktopTerminalControl} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} />
 					) : (
-						<FeaturePage page={app.page as Exclude<AppPage, "chat">} />
+						<Suspense fallback={null}>
+							<FeaturePage page={app.page as Exclude<AppPage, "chat">} />
+						</Suspense>
 					)}
 					{chatVisible ? (
 						<WorkspacePanel
@@ -401,7 +403,9 @@ function MainApp() {
 				</div>
 			) : null}
 			{app.settingsOpen ? <Suspense fallback={null}><SettingsOverlay /></Suspense> : null}
-			{searchOpen ? <SearchPanel onClose={() => setSearchOpen(false)} onNavigate={navigateFromSearch} /> : null}
+			{searchOpen ? <Suspense fallback={null}><SearchPanel onClose={() => setSearchOpen(false)} onNavigate={navigateFromSearch} /></Suspense> : null}
+			<DesktopCloseConfirmModal />
+			<PromptHost />
 		</LayoutGroup>
 	);
 }
@@ -410,7 +414,11 @@ function SearchWindow() {
 	const close = useCallback(() => window.innoDesktop?.closeSearchWindow(), []);
 	const navigate = useCallback((result: SearchResult) => window.innoDesktop?.openSearchResult(result), []);
 	const macTitlebarInset = new URL(window.location.href).searchParams.get("macTitlebar") === "1";
-	return <SearchPanel standalone macTitlebarInset={macTitlebarInset} onClose={close} onNavigate={navigate} />;
+	return (
+		<Suspense fallback={null}>
+			<SearchPanel standalone macTitlebarInset={macTitlebarInset} onClose={close} onNavigate={navigate} />
+		</Suspense>
+	);
 }
 
 export function App() {

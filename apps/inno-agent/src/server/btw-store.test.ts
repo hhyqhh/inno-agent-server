@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { flushAllJsonWrites } from "../storage/file-store.js";
 import {
 	BTW_INTERRUPTED_ERROR,
 	clearSessionBtw,
@@ -20,7 +21,8 @@ beforeEach(() => {
 	resetBtwStoreForTests();
 });
 
-afterEach(() => {
+afterEach(async () => {
+	await flushAllJsonWrites();
 	resetBtwStoreForTests();
 	rmSync(dataDir, { recursive: true, force: true });
 });
@@ -69,6 +71,7 @@ describe("btw sidecar store", () => {
 			windowInitialized: false,
 			minimized: false,
 		});
+		await flushAllJsonWrites();
 		resetBtwStoreForTests();
 
 		const restored = await readBtwState(kv, "s1");

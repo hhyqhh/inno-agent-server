@@ -151,8 +151,8 @@ export class WorkspaceRegistry {
 	/** Search reads the existing registry asynchronously; persistence keeps its single owner. */
 	async listWorkspacesAsync(): Promise<WorkspaceWithSessions[]> {
 		const [registry, sessionMap] = await Promise.all([
-			readJsonAsync<RegistryFile>(this.registryPath(), { workspaces: [] }),
-			readJsonAsync<SessionWorkspaceMap>(this.sessionMapPath(), {}),
+			this.loadRegistryAsync(),
+			this.loadSessionMapAsync(),
 		]);
 		return this.enrichWorkspaces(registry, sessionMap);
 	}
@@ -370,8 +370,8 @@ export class WorkspaceRegistry {
 
 	async getWorkspaceConfigurationForSession(sessionId: string): Promise<WorkspaceConfiguration | undefined> {
 		const [reg, map] = await Promise.all([
-			readJsonAsync<RegistryFile>(this.registryPath(), { workspaces: [] }),
-			readJsonAsync<SessionWorkspaceMap>(this.sessionMapPath(), {}),
+			this.loadRegistryAsync(),
+			this.loadSessionMapAsync(),
 		]);
 		return reg.workspaces.find((workspace) => workspace.id === map[sessionId]);
 	}

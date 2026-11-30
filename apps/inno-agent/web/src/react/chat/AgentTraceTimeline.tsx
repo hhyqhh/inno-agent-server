@@ -592,7 +592,7 @@ function LiveTraceBody({ content, animate = true }: { content: string; animate?:
 		});
 		observer.observe(el);
 		bodyObserverRef.current = observer;
-	}, []);
+	}, [cancelWatermarkFrame]);
 
 	if (!trimmed) return null;
 	return (

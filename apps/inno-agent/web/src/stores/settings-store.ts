@@ -10,6 +10,7 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 	settings: InnoSettings | null = null;
 	isLoading = false;
 	isSavingModel = false;
+	isSavingThinkingLevel = false;
 	isSavingProvider = false;
 	isSavingChannels = false;
 	isSavingMemory = false;
@@ -44,19 +45,36 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 				setTimeout(() => reject(new Error("Switch model timed out")), 10_000),
 			);
 			const next = await Promise.race([switchBackendModel(provider, model), timeout]);
-			if (this.settings) {
-				this.settings = {
-					...this.settings,
-					defaultProvider: next.defaultProvider,
-					defaultModel: next.defaultModel,
-				};
-			}
+			// Wait for the fresh settings snapshot before committing defaultModel so
+			// defaultModel and activeThinkingLevel update atomically in one render
+			// (otherwise the slider sees the new model paired with the old level and
+			// snaps to index 0 before sliding back).
 			await this.load();
+			if (!this.settings && next) {
+				this.emit("change", undefined);
+			}
 		} catch (err) {
 			this.error = err instanceof Error ? err.message : "Failed to switch model";
 			this.emit("change", undefined);
 		} finally {
 			this.isSavingModel = false;
+			this.emit("change", undefined);
+		}
+	}
+
+	/** Set the thinking level a model's conversation turns use; null clears it back to the model's default. */
+	async setThinkingLevel(provider: string, model: string, level: InnoThinkingLevel | null): Promise<void> {
+		this.isSavingThinkingLevel = true;
+		this.error = null;
+		this.emit("change", undefined);
+		try {
+			await setModelThinkingLevel(provider, model, level);
+			await this.load();
+		} catch (err) {
+			this.error = err instanceof Error ? err.message : "Failed to set thinking level";
+			this.emit("change", undefined);
+		} finally {
+			this.isSavingThinkingLevel = false;
 			this.emit("change", undefined);
 		}
 	}

@@ -2,6 +2,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { flushAllJsonWrites } from "../storage/file-store.js";
 import {
 	DEFAULT_SMART_INPUT_RULES,
 	normalizeSmartInputConfig,
@@ -217,7 +218,8 @@ describe("attachments sidecar store", () => {
 		kvB = new FileStateKv(join(dataDir, "tenant-b"));
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
+		await flushAllJsonWrites();
 		rmSync(dataDir, { recursive: true, force: true });
 	});
 
