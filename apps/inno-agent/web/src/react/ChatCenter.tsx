@@ -91,6 +91,8 @@ const LAST_WS_ID_KEY = "inno.lastWorkspaceId";
 
 interface ChatCenterProps {
 	onPreviewFile: (minimumWidth: number) => void | Promise<void>;
+	searchTarget?: ConversationSearchTarget | null;
+	onSearchTargetHandled?: (target: ConversationSearchTarget) => void;
 	/** Electron chat title row is portaled into the app-level window chrome. */
 	desktopHeaderHost?: HTMLDivElement | null;
 	/** Terminal toggle placed beside the chat's "随便问问" control. */
@@ -520,7 +522,9 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 	}, []);
 
 	const pinBottomWithinDisclosureCeiling = useCallback((scroll: HTMLElement) => {
-		scroll.scrollTop = scroll.scrollHeight;
+		if (distanceFromScrollBottom(scroll) > 1) {
+			scroll.scrollTop = scroll.scrollHeight;
+		}
 		const anchor = disclosureAnchorRef.current;
 		if (!anchor || !anchor.element.isConnected) return;
 		const anchorTopOffset = anchor.element.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
@@ -537,10 +541,10 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 	}, [clearDisclosureAnchor]);
 
 	const stickToBottomNow = useCallback(() => {
-		if (chat.isLoadingHistory || !shouldStickToBottomRef.current) return;
+		if (chatStore.isLoadingHistory || chatStore.isRestoringQuestionTurn || !shouldStickToBottomRef.current) return;
 		const scroll = scrollRef.current;
 		if (scroll) pinBottomWithinDisclosureCeiling(scroll);
-	}, [chat.isLoadingHistory, pinBottomWithinDisclosureCeiling]);
+	}, [pinBottomWithinDisclosureCeiling]);
 
 	const syncBottomState = useCallback(() => {
 		if (chat.isLoadingHistory) return;
@@ -595,12 +599,6 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 		pendingQuestionAnchorRef.current = null;
 		prevPendingQuestionIdRef.current = null;
 	}, [sessions.currentSessionId, clearDisclosureAnchor]);
-
-	useLayoutEffect(() => {
-		if (chat.isLoadingHistory || !shouldStickToBottomRef.current) return;
-		const el = scrollRef.current;
-		if (el) el.scrollTop = el.scrollHeight;
-	}, [chat.isLoadingHistory, chat.messages.length, sessions.currentSessionId]);
 
 	// Only a real user gesture may release the bottom pin. A scroll event also
 	// fires when streamed content grows by >96px between our pin and the event
@@ -701,6 +699,17 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 		el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
 	}, [clearDisclosureAnchor]);
 
+	const syncComposerClearance = useCallback((height: number) => {
+		const scroll = scrollRef.current;
+		if (!scroll) return;
+		// Reserve the opaque input and banners so the last message stays above them.
+		const overlayHeight = `${Math.ceil(height)}px`;
+		if (scroll.style.getPropertyValue("--inno-conversation-composer-height") !== overlayHeight) {
+			scroll.style.setProperty("--inno-conversation-composer-height", overlayHeight);
+			stickToBottomNow();
+		}
+	}, [stickToBottomNow]);
+
 	const resizeInput = useCallback(() => {
 		const el = inputRef.current;
 		if (!el) return;
@@ -709,19 +718,11 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 		// native scrollbar gutter. Refresh the smart-input layers after that style
 		// change so their wrapping and caret coordinates stay in the same viewport.
 		engineRef.current?.syncLayout();
-		const composer = el.closest<HTMLElement>(".inno-composer");
-		if (!composer) return;
-		const composerContent = composer.closest<HTMLElement>(".inno-conversation-composer-content");
-		const scroll = scrollRef.current;
-		if (!scroll || !composerContent) return;
-		// The input and banners are opaque from their top edge. Reserve their
-		// actual height so the last card or timestamp sits above that edge.
-		const overlayHeight = `${Math.ceil(composerContent.getBoundingClientRect().height)}px`;
-		if (scroll.style.getPropertyValue("--inno-conversation-composer-height") !== overlayHeight) {
-			scroll.style.setProperty("--inno-conversation-composer-height", overlayHeight);
-			stickToBottomNow();
+		if (typeof ResizeObserver === "undefined") {
+			const content = el.closest<HTMLElement>(".inno-conversation-composer-content");
+			if (content) syncComposerClearance(content.getBoundingClientRect().height);
 		}
-	}, [stickToBottomNow]);
+	}, [syncComposerClearance]);
 
 	// Coalesce layout reads/writes while the user types or deletes rapidly.
 	// The textarea value and caret stay native and immediate; only the visual
@@ -746,25 +747,46 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 
 	useEffect(() => {
 		const el = inputRef.current;
-		if (!el) return;
-		resizeInput();
-		const composer = el.closest<HTMLElement>(".inno-composer");
-		if (!composer) return;
-		if (typeof ResizeObserver === "undefined") return;
-		// Observe the composer and its overlay lane: attachment rows, smart
-		// bubbles, and status banners can change the covered area independently.
-		const observer = new ResizeObserver(() => resizeInput());
-		observer.observe(composer);
-		const composerContent = composer.closest<HTMLElement>(".inno-conversation-composer-content");
-		if (composerContent) observer.observe(composerContent);
+		if (!el || typeof ResizeObserver === "undefined") return;
+		const composerContent = el.closest<HTMLElement>(".inno-conversation-composer-content");
+		let width: number | undefined;
+		const observer = new ResizeObserver((entries) => {
+			for (const entry of entries) {
+				if (entry.target === el) {
+					// Vertical changes, such as banners opening during a switch,
+					// do not affect wrapping. Avoid resetting the textarea then.
+					const nextWidth = entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
+					if (nextWidth > 0 && nextWidth !== width) {
+						width = nextWidth;
+						resizeInput();
+					}
+				} else if (composerContent) {
+					syncComposerClearance(entry.borderBoxSize?.[0]?.blockSize ?? composerContent.getBoundingClientRect().height);
+				}
+			}
+		});
+		observer.observe(el, { box: "border-box" });
+		if (composerContent) observer.observe(composerContent, { box: "border-box" });
 		return () => observer.disconnect();
-	}, [isWelcome, resizeInput]);
+	}, [isWelcome, resizeInput, syncComposerClearance]);
 
-	// Measure a restored questionnaire’s banner before paint so the bottom
-	// of the card is positioned with the final composer inset.
 	useLayoutEffect(() => {
 		resizeInput();
-	}, [isWelcome, inlineImages, pasteBlocks, uploads, hasConversationStatus, resizeInput]);
+	}, [isWelcome, resizeInput]);
+
+	// Measure the composer and any restored banner BEFORE the initial
+	// stick-to-bottom scroll so `.chat-scroll` already has its final
+	// padding-bottom on frame 1 and does not shift after first paint.
+	useLayoutEffect(() => {
+		const content = inputRef.current?.closest<HTMLElement>(".inno-conversation-composer-content");
+		if (content) syncComposerClearance(content.getBoundingClientRect().height);
+	}, [isWelcome, inlineImages, pasteBlocks, uploads, hasConversationStatus, syncComposerClearance]);
+
+	useLayoutEffect(() => {
+		if (chat.isLoadingHistory || !shouldStickToBottomRef.current) return;
+		const el = scrollRef.current;
+		if (el && distanceFromScrollBottom(el) > 1) el.scrollTop = el.scrollHeight;
+	}, [chat.isLoadingHistory, chat.messages.length, sessions.currentSessionId]);
 
 	// Submitting/dismissing a question card swaps QuestionDialog for a shorter
 	// AnsweredQuestionCard and removes QuestionHint simultaneously. With
@@ -1766,6 +1788,9 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 		{workspaceSwitchModal}
 		<ChatConversation
 			chat={chat}
+			sessionId={sessions.currentSessionId}
+			searchTarget={searchTarget?.sessionId === sessions.currentSessionId ? searchTarget : null}
+			onSearchTargetHandled={onSearchTargetHandled}
 			topOverlay={scheduledRunBanner}
 			queuePanel={queuePanel}
 			// Job-run conversations carry the full job prompt as the user turn —

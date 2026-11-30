@@ -10,6 +10,7 @@ import { chatStore } from "../stores/chat-store.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { ChatCenter } from "./ChatCenter.js";
+import type { ConversationSearchTarget } from "./chat/chat-scroll.js";
 import { FeaturePage } from "./FeaturePage.js";
 import { SessionSidebar, startNewChat } from "./SessionSidebar.js";
 import { WorkspacePanel } from "./WorkspacePanel.js";
@@ -25,20 +26,6 @@ import {
 } from "../stores/app-layout.js";
 
 let initializationPromise: Promise<void> | null = null;
-
-function jumpToConversationEntry(entryId: string): void {
-	const deadline = performance.now() + 5000;
-	const findAndScroll = () => {
-		const target = [...document.querySelectorAll<HTMLElement>("[data-entry-id]")]
-			.find((element) => element.dataset.entryId === entryId);
-		if (target) {
-			target.scrollIntoView({ block: "center", behavior: "smooth" });
-			return;
-		}
-		if (performance.now() < deadline) window.requestAnimationFrame(findAndScroll);
-	};
-	window.requestAnimationFrame(findAndScroll);
-}
 
 function initializeApp(): Promise<void> {
 	if (initializationPromise) return initializationPromise;
@@ -351,11 +338,11 @@ function MainApp() {
 						onOpenSearch={openSearch}
 						workspaceContent={isDesktopWindow && chatVisible ? workspacePanel : undefined}
 						chatContent={isDesktopWindow && chatVisible
-							? <ChatCenter onPreviewFile={openFilePreview} desktopHeaderHost={desktopHeaderHost} />
+							? <ChatCenter onPreviewFile={openFilePreview} desktopHeaderHost={desktopHeaderHost} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} />
 							: undefined}
 					/>
 					{isDesktopWindow && chatVisible ? null : chatVisible ? (
-						<ChatCenter onPreviewFile={openFilePreview} terminalControl={desktopTerminalControl} />
+						<ChatCenter onPreviewFile={openFilePreview} terminalControl={desktopTerminalControl} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} />
 					) : (
 						<FeaturePage page={app.page as Exclude<AppPage, "chat">} />
 					)}

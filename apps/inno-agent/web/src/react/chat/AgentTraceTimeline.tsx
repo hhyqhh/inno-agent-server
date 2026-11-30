@@ -64,6 +64,7 @@ export interface AgentTraceTimelineProps {
 	 *  text bodies. Used by the turn that just finished so replacing the live
 	 *  trace with the persisted bubble is geometry-neutral. */
 	liveBodies?: boolean;
+	animateStreamingText?: boolean;
 	/** Fallback for legacy messages whose trace has no text records. */
 	fallbackText?: string;
 	/** Completed question cards to anchor after their ask_user_question row. */
@@ -668,6 +669,7 @@ export function AgentTraceTimeline({
 	onOpenSkill,
 	showText = false,
 	liveBodies = false,
+	animateStreamingText = true,
 	fallbackText,
 	answeredQuestionnaires = [],
 	pendingQuestion,

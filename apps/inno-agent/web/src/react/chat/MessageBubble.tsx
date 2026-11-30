@@ -533,6 +533,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	/** Play the bubble entrance fade. Disabled only for the assistant record
 	 *  that mounts the instant a live stream finishes. */
 	animateEntry?: boolean;
+	animateStreamingText?: boolean;
 	/** Keep the live stream's markdown DOM shape for text bodies so the
 	 *  finalize swap does not relayout the content. */
 	liveBodies?: boolean;
@@ -715,6 +716,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 							terminalState={terminalState}
 							showText
 							liveBodies={liveBodies}
+							animateStreamingText={animateStreamingText}
 							fallbackText={message.content}
 							answeredQuestionnaires={answeredQuestionnaires}
 							onOpenSkill={onOpenSkill}
