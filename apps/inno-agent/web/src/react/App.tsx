@@ -309,6 +309,8 @@ function MainApp() {
 	// a chat-only surface. Its mode/width state is preserved (not mutated) so
 	// returning to chat restores the exact previous layout.
 	const chatVisible = app.page === "chat";
+	const notebookVisible = app.page === "notebook";
+	const desktopSidebarPage = chatVisible || notebookVisible;
 	const layoutWorkspaceMode = chatVisible ? app.workspaceMode : "collapsed";
 	const workspacePanel = <WorkspacePanel
 		mode={app.workspaceMode}
@@ -340,8 +342,11 @@ function MainApp() {
 						chatContent={isDesktopWindow && chatVisible
 							? <ChatCenter onPreviewFile={openFilePreview} desktopHeaderHost={desktopHeaderHost} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} />
 							: undefined}
+						notebookContent={isDesktopWindow && notebookVisible
+							? <Suspense fallback={null}><Notebook desktopManagedSidebar /></Suspense>
+							: undefined}
 					/>
-					{isDesktopWindow && chatVisible ? null : chatVisible ? (
+					{isDesktopWindow && desktopSidebarPage ? null : chatVisible ? (
 						<ChatCenter onPreviewFile={openFilePreview} terminalControl={desktopTerminalControl} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} />
 					) : (
 						<Suspense fallback={null}>
@@ -360,9 +365,11 @@ function MainApp() {
 					) : null}
 					<PanelToggles
 						showWorkspaceControl={chatVisible}
-						showSidebarControl={chatVisible}
+						showSidebarControl={desktopSidebarPage}
 						showNewChatControl={showNewChatControl}
 						showChatHeader={chatVisible}
+						showPageDragHeader={isDesktopWindow && notebookVisible}
+						pageTitle={isDesktopWindow && notebookVisible && app.sidebarCollapsed ? t("notebook.title") : undefined}
 						hasOpenConversation={hasOpenConversation}
 						isDesktopWindow={isDesktopWindow}
 						terminalControl={desktopTerminalControl}

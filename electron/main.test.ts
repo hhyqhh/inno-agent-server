@@ -187,6 +187,19 @@ describe("desktop search IPC", () => {
 		expect(main.setBackgroundColor).toHaveBeenLastCalledWith("#f8fafd");
 	});
 
+	it("uses native animation for both rightward and leftward window expansion", () => {
+		const main = mocks.windows[0];
+		const expand = mocks.handlers.get("inno-expand-window-width")!;
+		main.bounds = { x: 100, y: 100, width: 612, height: 800 };
+		expect(expand({ sender: main.webContents }, { side: "right", additionalWidth: 200 })).toBe(true);
+		expect(main.setBounds).toHaveBeenLastCalledWith({ x: 100, y: 100, width: 812, height: 800 }, true);
+
+		main.setBounds.mockClear();
+		main.bounds = { x: 500, y: 100, width: 612, height: 800 };
+		expect(expand({ sender: main.webContents }, { side: "left", additionalWidth: 246 })).toBe(true);
+		expect(main.setBounds).toHaveBeenLastCalledWith({ x: 254, y: 100, width: 858, height: 800 }, true);
+	});
+
 	it("follows OS appearance updates for native surfaces and rejects foreign theme changes", () => {
 		const main = mocks.windows[0]; const search = openSearch();
 		const setTheme = mocks.handlers.get("inno-set-theme-preference")!;
