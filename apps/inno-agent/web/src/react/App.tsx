@@ -42,13 +42,13 @@ function MainApp() {
 	const [workspaceNarrowHint, setWorkspaceNarrowHint] = useState(false);
 	const workspaceHintTimerRef = useRef<number | null>(null);
 	const showWorkspaceNarrowHint = useCallback(() => {
-		setWorkspaceNarrowHint(true);
-		if (workspaceHintTimerRef.current !== null) window.clearTimeout(workspaceHintTimerRef.current);
-		workspaceHintTimerRef.current = window.setTimeout(() => setWorkspaceNarrowHint(false), 2600);
-	}, []);
-	useEffect(() => () => {
-		if (workspaceHintTimerRef.current !== null) window.clearTimeout(workspaceHintTimerRef.current);
-	}, []);
+		pushNotice({
+			id: "workspace-narrow-hint",
+			tone: "warning",
+			title: t("workspace.windowTooNarrow"),
+			duration: 2800,
+		});
+	}, [t]);
 	const app = useStoreSnapshot(appStore, () => ({
 		page: appStore.page,
 		settingsOpen: appStore.settingsOpen,
@@ -125,19 +125,27 @@ function MainApp() {
 		};
 	}, []);
 
+	const [windowExpanding, setWindowExpanding] = useState<{
+		side: WindowExpansionSide;
+		chatWidth?: number;
+		splitLeft?: number;
+		shellMainWidth?: number;
+	} | null>(null);
+
 	// At narrow widths keep the icon rail but fold the optional Chat panel so it
 	// cannot squeeze the conversation. Browser sizing retains its old breakpoint.
 	// We intentionally do not restore either column when the window widens again;
-	// reopening a panel is an explicit user action. Runs only on mount and on
-	// window-width changes — NOT on panel state changes, so panels reopened at
-	// narrow widths (drawer sidebar / full-overlay workspace) stay open.
+	// reopening a panel is an explicit user action. Also refit an open workspace
+	// panel when the window narrows so chat is never squeezed beside an oversized preview.
 	useEffect(() => {
 		let previousWidth = window.innerWidth;
 		const enforceChatOnly = () => {
 			const sidebarBreakpoint = isDesktopWindow
 				? CHAT_BASELINE_WIDTH + getSidebarLayoutWidth(false, true, appStore.sidebarWidth) - 1 : CHAT_ONLY_BP;
 			if (window.innerWidth > sidebarBreakpoint) return;
-			if (!appStore.sidebarCollapsed) appStore.setSidebarCollapsed(true);
+			if (!appStore.sidebarCollapsed) {
+				appStore.setSidebarCollapsed(true);
+			}
 			// Desktop fitting owns the preview minimum (including its 52px rail).
 			// Reusing the browser breakpoint here closed a still-fitting preview
 			// before that owner could downgrade it to the narrow split.
@@ -145,57 +153,8 @@ function MainApp() {
 				appStore.setWorkspaceMode("collapsed");
 			}
 		};
-		const onResize = () => {
-			if (previousWidth === window.innerWidth) return;
-			previousWidth = window.innerWidth;
-			enforceChatOnly();
-		};
-		enforceChatOnly();
-		window.addEventListener("resize", onResize);
-		return () => window.removeEventListener("resize", onResize);
-	}, [isDesktopWindow]);
-
-	// Track the narrow breakpoint so the drawer scrim only renders on small
-	// viewports; desktop uses the side-by-side column layout instead.
-	const [isNarrow, setIsNarrow] = useState(() =>
-		typeof window !== "undefined" && window.matchMedia(`(max-width: ${CHAT_ONLY_BP}px)`).matches,
-	);
-	useEffect(() => {
-		const mql = window.matchMedia(`(max-width: ${CHAT_ONLY_BP}px)`);
-		const onChange = (e: MediaQueryListEvent) => setIsNarrow(e.matches);
-		mql.addEventListener("change", onChange);
-		return () => mql.removeEventListener("change", onChange);
-	}, []);
-
-	// Keep the app shell matched to the *visual* viewport. On iOS the virtual
-	// keyboard shrinks the visual viewport without touching the layout viewport,
-	// which would otherwise leave the bottom-docked composer hidden behind the
-	// keyboard. Chrome/Android handles this via `interactive-widget=resizes-content`
-	// in the viewport meta; this hook is the cross-browser fallback. Ignored
-	// while pinch-zoomed (scale !== 1), where tracking would fight the zoom.
-	useEffect(() => {
-		const vv = window.visualViewport;
-		if (!vv) return;
-		const apply = () => {
-			if (vv.scale !== 1) return;
-			document.documentElement.style.setProperty("--inno-viewport-height", `${Math.round(vv.height)}px`);
-		};
-		apply();
-		vv.addEventListener("resize", apply);
-		vv.addEventListener("scroll", apply);
-		return () => {
-			vv.removeEventListener("resize", apply);
-			vv.removeEventListener("scroll", apply);
-			document.documentElement.style.removeProperty("--inno-viewport-height");
-		};
-	}, []);
-
-	// A window can be resized after a panel was opened. Keep that action from
-	// leaving the chat squeezed beside a stale, oversized workspace preview.
-	// Feature pages don't render the right panel — leave its layout state alone.
-	useEffect(() => {
-		if (app.page !== "chat") return;
 		const fitCurrentLayout = () => {
+			if (appStore.page !== "chat") return;
 			if (isDesktopWindow && !appStore.sidebarCollapsed
 				&& window.innerWidth < CHAT_BASELINE_WIDTH + getSidebarLayoutWidth(false, true, appStore.sidebarWidth)) {
 				appStore.setSidebarCollapsed(true);
@@ -224,10 +183,19 @@ function MainApp() {
 				appStore.setWorkspaceWidth(fitted.workspaceWidth);
 			}
 		};
-
+		const onResize = () => {
+			if (previousWidth === window.innerWidth) return;
+			previousWidth = window.innerWidth;
+			// Do not fight an in-flight programmatic window expansion that has
+			// already revealed the target panel into the growing window edge.
+			if (isProgrammaticWindowExpanding()) return;
+			enforceChatOnly();
+			fitCurrentLayout();
+		};
+		enforceChatOnly();
 		fitCurrentLayout();
-		window.addEventListener("resize", fitCurrentLayout);
-		return () => window.removeEventListener("resize", fitCurrentLayout);
+		window.addEventListener("resize", onResize);
+		return () => window.removeEventListener("resize", onResize);
 	}, [app.page, isDesktopWindow]);
 
 	const openPresetPanels = useCallback(async () => {
@@ -343,15 +311,13 @@ function MainApp() {
 							? <ChatCenter onPreviewFile={openFilePreview} desktopHeaderHost={desktopHeaderHost} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} />
 							: undefined}
 						notebookContent={isDesktopWindow && notebookVisible
-							? <Suspense fallback={null}><Notebook desktopManagedSidebar /></Suspense>
+							? <Suspense fallback={<PageSkeleton page="notebook" />}><Notebook desktopManagedSidebar /></Suspense>
 							: undefined}
 					/>
 					{isDesktopWindow && desktopSidebarPage ? null : chatVisible ? (
 						<ChatCenter onPreviewFile={openFilePreview} terminalControl={desktopTerminalControl} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} />
 					) : (
-						<Suspense fallback={null}>
-							<FeaturePage page={app.page as Exclude<AppPage, "chat">} />
-						</Suspense>
+						<FeaturePage page={app.page as Exclude<AppPage, "chat">} isDesktopWindow={isDesktopWindow} />
 					)}
 					{chatVisible ? (
 						<WorkspacePanel
@@ -401,17 +367,10 @@ function MainApp() {
 					) : null}
 				</div>
 			</InnoDndProvider>
-			{workspaceNarrowHint ? (
-				<div
-					role="status"
-					className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] px-4 py-2 text-xs text-[var(--inno-text-muted)] shadow-[var(--inno-shadow-soft)]"
-				>
-					{t("workspace.windowTooNarrow")}
-				</div>
-			) : null}
 			{app.settingsOpen ? <Suspense fallback={null}><SettingsOverlay /></Suspense> : null}
 			{searchOpen ? <Suspense fallback={null}><SearchPanel onClose={() => setSearchOpen(false)} onNavigate={navigateFromSearch} /></Suspense> : null}
 			<DesktopCloseConfirmModal />
+			<NoticeHost />
 			<PromptHost />
 		</LayoutGroup>
 	);

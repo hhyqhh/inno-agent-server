@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Bell, Check, Ellipsis, Folder, FolderPlus, Link2, MessageSquare, Plus, Puzzle, Search, X } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
+import { DragDropProvider } from "@dnd-kit/react";
+import { isSortable, useSortable } from "@dnd-kit/react/sortable";
 import type { SessionMeta } from "../../api/sessions.js";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
 import { homeShortcutsStore, type ShortcutCard, type ShortcutKey } from "../../stores/home-shortcuts-store.js";
@@ -11,20 +12,33 @@ import { sessionsStore } from "../../stores/sessions-store.js";
 import type { ScheduledJob } from "../../types/jobs.js";
 import { useStoreSnapshot } from "../hooks.js";
 import { Button, Dialog, IconButton, Input, MenuOption, Popover, PopoverContent, PopoverTrigger, SegmentedControl, Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Tooltip } from "../ui/index.js";
-import { arrangeShortcuts, moveShortcut } from "./shortcut-layout.js";
+import { panelDragSensors } from "../ui/PanelDrag.js";
+import { moveShortcut } from "./shortcut-layout.js";
 import "./home.css";
 
 const reminderPrefix = "reminder:";
 const workspacePrefix = "workspace:";
 
-interface Hold {
-	key: ShortcutKey;
-	pointer: number;
-	node: HTMLElement;
-	x: number;
-	y: number;
-	timer: number;
-	active: boolean;
+function SortableShortcut({ card, index, disabled, kind, selected, children }: {
+	card: ShortcutCard;
+	index: number;
+	disabled: boolean;
+	kind: "workspace" | "reminder";
+	selected: boolean;
+	children: (dragging: boolean) => ReactNode;
+}) {
+	const { ref, isDragging } = useSortable({
+		id: card.key,
+		index,
+		disabled,
+		data: { wholeCard: true },
+	});
+	return (
+		<article ref={ref} className="inno-home-card" data-shortcut={card.key} data-size={card.size}
+			data-kind={kind} data-dragging={isDragging || undefined} aria-current={selected || undefined}>
+			{children(isDragging)}
+		</article>
+	);
 }
 
 export function HomeShortcuts({ workspaces, selectedId, onSelect, onOpenSession, onCreate, onEdit, disabled }: {
@@ -37,7 +51,6 @@ export function HomeShortcuts({ workspaces, selectedId, onSelect, onOpenSession,
 	disabled?: boolean;
 }) {
 	const { t, i18n } = useTranslation();
-	const reduceMotion = useReducedMotion();
 	const cards = useStoreSnapshot(homeShortcutsStore, () => homeShortcutsStore.cards);
 	const jobs = useStoreSnapshot(jobsStore, () => jobsStore.jobs);
 	const sessions = useStoreSnapshot(sessionsStore, () => sessionsStore.sessions);
@@ -46,26 +59,37 @@ export function HomeShortcuts({ workspaces, selectedId, onSelect, onOpenSession,
 	const [query, setQuery] = useState("");
 	const [range, setRange] = useState("week");
 	const [columns, setColumns] = useState(3);
-	const [drag, setDrag] = useState<ShortcutKey>();
-	const [destination, setDestination] = useState<ShortcutKey>();
 	const board = useRef<HTMLDivElement>(null);
-	const hold = useRef<Hold | undefined>(undefined);
-	const suppressClick = useRef(false);
 	const pendingFocus = useRef<ShortcutKey | undefined>(undefined);
 	const addButton = useRef<HTMLButtonElement>(null);
 
-	const visibleWorkspaces = workspaces.filter((item) => !item.isTemp && !item.id.startsWith("channel-"));
-	const reminders = jobs.filter((job) => job.taskType === "push_reminder" || job.taskType === "check_in_reminder");
-	const workspaceByKey = new Map<string, WorkspaceMeta>(visibleWorkspaces.map((item) => [workspacePrefix + item.id, item]));
-	const reminderByKey = new Map<string, ScheduledJob>(reminders.map((item) => [reminderPrefix + item.id, item]));
-	const sessionById = new Map<string, SessionMeta>(sessions.map((item) => [item.id, item]));
-	const latestSessionByWorkspace = new Map<string, SessionMeta>();
-	for (const ws of visibleWorkspaces) {
-		let latest: SessionMeta | undefined;
-		for (const sid of ws.sessionIds ?? []) {
-			const session = sessionById.get(sid);
-			if (!session || session.archived) continue;
-			if (!latest || +new Date(session.updatedAt) > +new Date(latest.updatedAt)) latest = session;
+	const visibleWorkspaces = useMemo(
+		() => workspaces.filter((item) => !item.isTemp && !item.id.startsWith("channel-")),
+		[workspaces],
+	);
+	const reminders = useMemo(
+		() => jobs.filter((job) => job.taskType === "push_reminder" || job.taskType === "check_in_reminder"),
+		[jobs],
+	);
+	const workspaceByKey = useMemo(
+		() => new Map<string, WorkspaceMeta>(visibleWorkspaces.map((item) => [workspacePrefix + item.id, item])),
+		[visibleWorkspaces],
+	);
+	const reminderByKey = useMemo(
+		() => new Map<string, ScheduledJob>(reminders.map((item) => [reminderPrefix + item.id, item])),
+		[reminders],
+	);
+	const latestSessionByWorkspace = useMemo(() => {
+		const sessionById = new Map<string, SessionMeta>(sessions.map((item) => [item.id, item]));
+		const map = new Map<string, SessionMeta>();
+		for (const ws of visibleWorkspaces) {
+			let latest: SessionMeta | undefined;
+			for (const sid of ws.sessionIds ?? []) {
+				const session = sessionById.get(sid);
+				if (!session || session.archived) continue;
+				if (!latest || +new Date(session.updatedAt) > +new Date(latest.updatedAt)) latest = session;
+			}
+			if (latest) map.set(ws.id, latest);
 		}
 		if (latest) latestSessionByWorkspace.set(ws.id, latest);
 	}
@@ -83,21 +107,24 @@ export function HomeShortcuts({ workspaces, selectedId, onSelect, onOpenSession,
 	useLayoutEffect(() => {
 		const element = board.current;
 		if (!element) return;
-		function measure() {
-			const width = element!.clientWidth;
+		function applyWidth(width: number) {
 			if (width) setColumns(width < 360 ? 1 : width < 550 ? 2 : 3);
 		}
-		measure();
+		applyWidth(element.clientWidth);
 		if (typeof ResizeObserver !== "function") {
-			window.addEventListener("resize", measure);
-			return () => window.removeEventListener("resize", measure);
+			const onResize = () => applyWidth(element.clientWidth);
+			window.addEventListener("resize", onResize);
+			return () => window.removeEventListener("resize", onResize);
 		}
-		const observer = new ResizeObserver(measure);
+		// Read contentRect from the observer entry to avoid forced synchronous reflows during window resize.
+		const observer = new ResizeObserver((entries) => {
+			const entryWidth = entries[0]?.contentRect.width;
+			applyWidth(entryWidth || element.clientWidth);
+		});
 		observer.observe(element);
 		return () => observer.disconnect();
 	}, []);
 
-	useEffect(() => () => window.clearTimeout(hold.current?.timer), []);
 	useLayoutEffect(() => {
 		if (!pendingFocus.current) return;
 		const key = pendingFocus.current;
@@ -167,8 +194,8 @@ export function HomeShortcuts({ workspaces, selectedId, onSelect, onOpenSession,
 		appStore.setPage("jobs");
 	}
 
-	const dateFormat = new Intl.DateTimeFormat(i18n.language, { month: "short", day: "numeric" });
-	const timeFormat = new Intl.DateTimeFormat(i18n.language, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+	const dateFormat = useMemo(() => new Intl.DateTimeFormat(i18n.language, { month: "short", day: "numeric" }), [i18n.language]);
+	const timeFormat = useMemo(() => new Intl.DateTimeFormat(i18n.language, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }), [i18n.language]);
 	const today = new Date();
 	const end = new Date(today.getFullYear(), today.getMonth(), today.getDate() + (range === "today" ? 1 : 7));
 	const upcoming = reminders.filter((job) => job.enabled && job.nextRunAt && +new Date(job.nextRunAt) < +end)
@@ -225,6 +252,7 @@ export function HomeShortcuts({ workspaces, selectedId, onSelect, onOpenSession,
 			onClickCapture={(event) => {
 				if (suppressClick.current && event.detail > 0) { suppressClick.current = false; event.preventDefault(); event.stopPropagation(); }
 			}}>
+		<div className="inno-home-board inno-scroll-bottom-fade" data-columns={columns} data-has-cards={arranged.length > 0 ? "true" : undefined} aria-busy={hasPending || undefined} ref={board}>
 			{arranged.map((card, index) => {
 				const workspace = workspaceByKey.get(card.key);
 				const reminder = reminderByKey.get(card.key);
@@ -256,16 +284,12 @@ export function HomeShortcuts({ workspaces, selectedId, onSelect, onOpenSession,
 							: !latestSession && !workspacePurpose ? <span className="inno-home-card-placeholder">{t("home.noSessions")}</span> : null}
 					</> : <span className="inno-home-card-meta">{reminder?.enabled ? clock(reminder.nextRunAt) ?? t("home.noReminders") : t("common.disabled")}</span>}
 				</Button>;
-				return <motion.article key={card.key} layout={reduceMotion ? false : "position"} transition={{ duration: 0.16 }}
-					className="inno-home-card" data-shortcut={card.key} data-size={card.size} data-kind={workspace ? "workspace" : "reminder"}
-					data-dragging={drag === card.key || undefined}
-					data-target={destination === card.key || undefined}
-					aria-current={selected ? true : undefined}
-					onPointerDown={(event) => startHold(event, card.key)} onPointerMove={moveHold}
-					onPointerUp={endHold} onPointerCancel={clearHold} onLostPointerCapture={clearHold} onPointerLeave={() => { if (!hold.current?.active) clearHold(); }}>
-					<div className="inno-home-card-menu" data-card-control>
+				return <SortableShortcut key={card.key} card={card} index={index} disabled={hasPending}
+					kind={workspace ? "workspace" : "reminder"} selected={selected}>
+					{(dragging) => <>
+					<div className="inno-home-card-menu flex items-center">
 						<Popover open={openMenu === card.key} onOpenChange={(open) => setOpenMenu(open ? card.key : undefined)}>
-							<PopoverTrigger asChild><IconButton size="xs" aria-label={t("home.cardOptions", { name: title })} data-card-menu={card.key}><Ellipsis size={15} /></IconButton></PopoverTrigger>
+							<PopoverTrigger asChild><IconButton size="xs" aria-label={t("home.cardOptions", { name: title })} data-card-menu={card.key} data-card-control><Ellipsis size={14} aria-hidden="true" /></IconButton></PopoverTrigger>
 							<PopoverContent align="end" side="bottom" sideOffset={4} className="inno-home-card-popover">
 								{workspace || reminder ? <Button variant="ghost" size="xs" onClick={() => { setOpenMenu(undefined); workspace ? onEdit(workspace) : openJobs(reminder!.id); }}>{t(workspace ? "home.editWorkspace" : "home.editReminder")}</Button> : null}
 								<div className="inno-home-options-row"><span>{t("home.width")}</span>
@@ -288,7 +312,7 @@ export function HomeShortcuts({ workspaces, selectedId, onSelect, onOpenSession,
 									description={workspacePurpose}
 									side="top"
 									sideOffset={8}
-									open={drag === card.key || openMenu === card.key ? false : undefined}
+									open={dragging || openMenu === card.key ? false : undefined}
 								>
 									{cardHit}
 								</Tooltip>
@@ -341,7 +365,8 @@ export function HomeShortcuts({ workspaces, selectedId, onSelect, onOpenSession,
 							<Button variant="ghost" size="xs" onClick={() => openJobs(null)}><Plus size={14} />{t("home.newReminder")}</Button>
 						</footer>
 					</>}
-				</motion.article>;
+					</>}
+				</SortableShortcut>;
 			})}
 			{!arranged.length ? <button type="button" className="inno-home-empty" disabled={disabled} onClick={() => { setQuery(""); setPicker(true); }}>
 				<span className="inno-home-empty-icon" aria-hidden="true"><Plus size={15} /></span>
@@ -349,6 +374,7 @@ export function HomeShortcuts({ workspaces, selectedId, onSelect, onOpenSession,
 				<span className="inno-home-empty-action">{t("home.emptyAction")}</span>
 			</button> : null}
 		</div>
+		</DragDropProvider>
 		{picker ? <Dialog label={t("home.addCard")} className="inno-confirm-dialog inno-home-dialog inno-home-picker-dialog" onClose={() => setPicker(false)}>
 			<header className="inno-home-dialog-header">
 				<h2 className="text-base font-semibold">{t("home.addCard")}</h2>

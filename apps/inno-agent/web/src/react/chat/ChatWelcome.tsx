@@ -8,7 +8,6 @@ import { Spinner } from "../ui/Spinner.js";
 interface ChatWelcomeProps {
 	questionHint: ReactNode;
 	busyBlocker: ReactNode;
-	smartToast: ReactNode;
 	composer: ReactNode;
 	shortcuts?: ReactNode;
 	wsError: string;
@@ -19,7 +18,6 @@ interface ChatWelcomeProps {
 export function ChatWelcome({
 	questionHint,
 	busyBlocker,
-	smartToast,
 	composer,
 	shortcuts,
 	wsError,
@@ -29,7 +27,6 @@ export function ChatWelcome({
 	return (
 		<section className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--inno-chat-bg)]">
 			{topOverlay}
-			{smartToast}
 			<div className="inno-chat-welcome-viewport relative z-[1] flex min-h-0 flex-1 justify-center overflow-hidden px-4">
 				<div className="inno-chat-welcome-layout w-full max-w-[760px]">
 					<div className="inno-chat-welcome-stage">

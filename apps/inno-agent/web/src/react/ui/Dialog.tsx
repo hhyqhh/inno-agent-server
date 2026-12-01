@@ -32,6 +32,8 @@ export function Dialog({ children, label, className, onClose, scoped = false }: 
 			if (autoFocusTarget && !autoFocusTarget.hasAttribute("autofocus")) {
 				autoFocusTarget.setAttribute("autofocus", "");
 			}
+			// Suppress tooltip on programmatic initial focus (e.g. when showModal() lands on a close IconButton).
+			suppressTooltipForFocusRestoration();
 			dialog.showModal();
 			return () => {
 				if (!dialog.open) return;

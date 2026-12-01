@@ -1,3 +1,6 @@
+import { DragDropProvider, type DragEndEvent } from "@dnd-kit/react";
+import { isSortable, useSortable } from "@dnd-kit/react/sortable";
+import { panelDragSensors } from "./ui/PanelDrag.js";
 import {
 	useUITransition,
 	Spinner,
@@ -927,6 +930,17 @@ function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 
 /* ── Main sidebar ── */
 
+function SortableWorkspaceGroup({ id, index, disabled, className, children }: {
+	id: string;
+	index: number;
+	disabled: boolean;
+	className: string;
+	children: (handleRef?: (element: Element | null) => void) => ReactNode;
+}) {
+	const { ref, handleRef } = useSortable({ id, index, disabled });
+	return <div ref={ref} className={className}>{children(disabled ? undefined : handleRef)}</div>;
+}
+
 export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPreviewFile, onResizingChange, chatContent, workspaceContent, notebookContent, previewOpenDelay }: SessionSidebarProps) {
 	const uiTransition = useUITransition();
 	const panelTransition = useUITransition("modal");
@@ -941,8 +955,20 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const [editingName, setEditingName] = useState("");
 	const [generatingId, setGeneratingId] = useState<string | null>(null);
-	const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set(["archived"]));
-	const groupExpansionInitialized = useRef(false);
+	// Persist sidebar group/section collapse state across launches so startup
+	// restores the user's previous layout instead of collapsing every workspace.
+	const savedCollapsedGroupsRef = useRef<Set<string> | null | undefined>(undefined);
+	if (savedCollapsedGroupsRef.current === undefined) {
+		savedCollapsedGroupsRef.current = readCollapsedGroups();
+	}
+	const savedCollapsedSectionsRef = useRef<SidebarCollapsedSections | null>(null);
+	if (savedCollapsedSectionsRef.current === null) {
+		savedCollapsedSectionsRef.current = readCollapsedSections();
+	}
+	const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(
+		() => savedCollapsedGroupsRef.current ?? new Set(["archived"]),
+	);
+	const groupExpansionInitialized = useRef(savedCollapsedGroupsRef.current !== null);
 	const collapsedGroupsBeforeCustomSort = useRef<Set<string> | null>(null);
 	const [editingWsId, setEditingWsId] = useState<string | null>(null);
 	const [configuringWorkspace, setConfiguringWorkspace] = useState<WorkspaceMeta | null>(null);
@@ -950,20 +976,19 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 	const [workspaceSort, setWorkspaceSort] = useState<WorkspaceSort>(readWorkspaceSort);
 	const [customOrder, setCustomOrder] = useState<string[]>(readWorkspaceCustomOrder);
 	const [sortMenuOpen, setSortMenuOpen] = useState(false);
-	const [projectSectionCollapsed, setProjectSectionCollapsed] = useState(false);
-	const [pinnedSectionCollapsed, setPinnedSectionCollapsed] = useState(false);
+	const [projectSectionCollapsed, setProjectSectionCollapsed] = useState(() => savedCollapsedSectionsRef.current!.projects);
+	const [pinnedSectionCollapsed, setPinnedSectionCollapsed] = useState(() => savedCollapsedSectionsRef.current!.pinned);
 	const [projectCreateOpen, setProjectCreateOpen] = useState(false);
 	const [projectName, setProjectName] = useState("");
 	const [projectCreating, setProjectCreating] = useState(false);
 	const [projectCreateError, setProjectCreateError] = useState("");
 	const [isCustomSorting, setIsCustomSorting] = useState(false);
 	const [customOrderDraft, setCustomOrderDraft] = useState<string[]>([]);
-	const [draggingWorkspaceId, setDraggingWorkspaceId] = useState<string | null>(null);
 	const [pinnedSessionIds, setPinnedSessionIds] = useState<Set<string>>(readPinnedSessionIds);
 	const [pinnedWorkspaceIds, setPinnedWorkspaceIds] = useState<string[]>(readPinnedWorkspaceIds);
 	const [sidebarListMode, setSidebarListMode] = useState<SidebarListMode>(readSidebarListMode);
 	const [hasOpenedFlatSessions, setHasOpenedFlatSessions] = useState(() => readSidebarListMode() === "sessions");
-	const [recentSectionCollapsed, setRecentSectionCollapsed] = useState(false);
+	const [recentSectionCollapsed, setRecentSectionCollapsed] = useState(() => savedCollapsedSectionsRef.current!.recent);
 	const [recentVisibleCount, setRecentVisibleCount] = useState(SESSIONS_PAGE_SIZE);
 	const [visibleSessionCounts, setVisibleSessionCounts] = useState<Record<string, number>>({});
 	const [sessionListScrolled, setSessionListScrolled] = useState(false);
@@ -1372,6 +1397,19 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		setCollapsedGroups(new Set(allWorkspaceGroups.filter((group) => group.id !== wsActive.activeWorkspaceId).map((group) => group.id)));
 	}, [allWorkspaceGroups.length, state.isLoading, workspaceFiltering, wsActive.activeWorkspaceId]);
 
+	useEffect(() => {
+		if (!groupExpansionInitialized.current || isCustomSorting) return;
+		writeCollapsedGroups(collapsedGroups);
+	}, [collapsedGroups, isCustomSorting]);
+
+	useEffect(() => {
+		writeCollapsedSections({
+			pinned: pinnedSectionCollapsed,
+			projects: projectSectionCollapsed,
+			recent: recentSectionCollapsed,
+		});
+	}, [pinnedSectionCollapsed, projectSectionCollapsed, recentSectionCollapsed]);
+
 	const latestRevealContextRef = useRef({
 		pinnedGroups,
 		groups,
@@ -1584,7 +1622,6 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		setCustomOrderDraft(sortableGroupIds);
 		collapsedGroupsBeforeCustomSort.current = new Set(collapsedGroups);
 		setCollapsedGroups(new Set(groups.map((group) => group.id)));
-		setDraggingWorkspaceId(null);
 		setIsCustomSorting(true);
 		setSortMenuOpen(false);
 	}, [collapsedGroups, groups, sortableGroupIds]);
@@ -1602,7 +1639,6 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		setIsCustomSorting(false);
 		setCollapsedGroups(new Set(collapsedGroupsBeforeCustomSort.current ?? []));
 		collapsedGroupsBeforeCustomSort.current = null;
-		setDraggingWorkspaceId(null);
 		window.localStorage.setItem(WORKSPACE_SORT_STORAGE_KEY, "custom");
 		window.localStorage.setItem(WORKSPACE_CUSTOM_ORDER_STORAGE_KEY, JSON.stringify(nextCustomOrder));
 	}, [customOrder, customOrderDraft, pinnedWorkspaceIds]);
@@ -1611,7 +1647,6 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		setIsCustomSorting(false);
 		setCollapsedGroups(new Set(collapsedGroupsBeforeCustomSort.current ?? []));
 		collapsedGroupsBeforeCustomSort.current = null;
-		setDraggingWorkspaceId(null);
 		setCustomOrderDraft([]);
 	}, []);
 
@@ -1626,19 +1661,6 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		});
 	}, []);
 
-	const moveDraggedWorkspaceBefore = useCallback((targetId: string) => {
-		if (!draggingWorkspaceId || draggingWorkspaceId === targetId) return;
-		setCustomOrderDraft((current) => {
-			const fromIndex = current.indexOf(draggingWorkspaceId);
-			const targetIndex = current.indexOf(targetId);
-			if (fromIndex < 0 || targetIndex < 0) return current;
-			const next = [...current];
-			next.splice(fromIndex, 1);
-			next.splice(targetIndex, 0, draggingWorkspaceId);
-			return next;
-		});
-	}, [draggingWorkspaceId]);
-
 	const togglePinnedWorkspace = useCallback((id: string) => {
 		setPinnedWorkspaceIds((current) => {
 			const next = current.includes(id) ? current.filter((workspaceId) => workspaceId !== id) : [...current, id];
@@ -1651,13 +1673,15 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		});
 	}, []);
 
-	const movePinnedWorkspace = useCallback((id: string, offset: number) => {
+	const movePinnedWorkspace = useCallback((id: string, targetId: string | undefined) => {
+		if (!targetId || id === targetId) return;
 		setPinnedWorkspaceIds((current) => {
 			const from = current.indexOf(id);
-			const to = from + offset;
-			if (from < 0 || to < 0 || to >= current.length) return current;
+			const to = current.indexOf(targetId);
+			if (from < 0 || to < 0) return current;
 			const next = [...current];
-			[next[from], next[to]] = [next[to], next[from]];
+			next.splice(from, 1);
+			next.splice(to, 0, id);
 			try {
 				window.localStorage.setItem(PINNED_WORKSPACES_STORAGE_KEY, JSON.stringify(next));
 			} catch {
@@ -1667,23 +1691,14 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		});
 	}, []);
 
-	const moveDraggedPinnedWorkspaceBefore = useCallback((targetId: string) => {
-		if (!draggingWorkspaceId || draggingWorkspaceId === targetId || workspaceFiltering) return;
-		setPinnedWorkspaceIds((current) => {
-			const from = current.indexOf(draggingWorkspaceId);
-			if (from < 0 || !current.includes(targetId)) return current;
-			const next = [...current];
-			next.splice(from, 1);
-			next.splice(next.indexOf(targetId), 0, draggingWorkspaceId);
-			if (next.every((id, index) => id === current[index])) return current;
-			try {
-				window.localStorage.setItem(PINNED_WORKSPACES_STORAGE_KEY, JSON.stringify(next));
-			} catch {
-				// Keep the in-memory order if storage is unavailable.
-			}
-			return next;
-		});
-	}, [draggingWorkspaceId, workspaceFiltering]);
+	function finishWorkspaceGroupDrag({ operation: { source }, canceled }: DragEndEvent, visibleGroups: WsGroup[], pinned: boolean) {
+		if (canceled || !isSortable(source) || source.index === source.initialIndex) return;
+		const group = visibleGroups[source.initialIndex];
+		const target = visibleGroups[source.index];
+		if (!group || !target || group.id !== source.id) return;
+		if (pinned) movePinnedWorkspace(group.id, target.id);
+		else moveCustomWorkspace(group.id, customOrderDraft.indexOf(target.id));
+	}
 
 	// Page navigation at narrow widths: the sidebar is an overlay drawer there,
 	// so dismiss it once the destination page is shown.
@@ -1960,7 +1975,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		);
 	};
 
-	const renderWorkspaceGroup = (group: WsGroup, isPinned = false, topSpacing = "mt-0.5", showWorkspaceBadges = false) => {
+	const renderWorkspaceGroup = (group: WsGroup, isPinned = false, topSpacing = "mt-0.5", showWorkspaceBadges = false, sortIndex?: number) => {
 		const isGroupCollapsed = collapsedGroups.has(group.id);
 		const customIndex = customOrderDraft.indexOf(group.id);
 		const pinnedIndex = pinnedWorkspaceIds.indexOf(group.id);
@@ -1969,8 +1984,8 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 			? pinnedIndex >= 0 && pinnedIndex < pinnedWorkspaceIds.length - 1
 			: customIndex >= 0 && customIndex < customOrderDraft.length - 1;
 		const visibleCount = visibleSessionCounts[group.id] ?? SESSIONS_PAGE_SIZE;
-		return (
-			<div key={group.id} className={topSpacing}>
+		const content = (handleRef?: (element: Element | null) => void) => (
+			<>
 				<GroupHeader
 					group={group}
 					collapsed={isGroupCollapsed}
@@ -1997,19 +2012,14 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 					}}
 					onDelete={() => handleDeleteWorkspace(group)}
 					reorderMode={isCustomSorting && group.sortable}
-					dragging={draggingWorkspaceId === group.id}
+					dragHandleRef={editingWsId === group.id ? undefined : handleRef}
 					canMoveUp={canMoveUp}
 					canMoveDown={canMoveDown}
-					onDragStart={() => setDraggingWorkspaceId(group.id)}
-					onDragOver={() => isPinned
-						? moveDraggedPinnedWorkspaceBefore(group.id)
-						: moveDraggedWorkspaceBefore(group.id)}
-					onDragEnd={() => setDraggingWorkspaceId(null)}
 					onMoveUp={() => isPinned
-						? movePinnedWorkspace(group.id, -1)
+						? movePinnedWorkspace(group.id, pinnedWorkspaceIds[pinnedIndex - 1])
 						: moveCustomWorkspace(group.id, customIndex - 1)}
 					onMoveDown={() => isPinned
-						? movePinnedWorkspace(group.id, 1)
+						? movePinnedWorkspace(group.id, pinnedWorkspaceIds[pinnedIndex + 1])
 						: moveCustomWorkspace(group.id, customIndex + 1)}
 				/>
 				<Collapsible open={!isGroupCollapsed} duration="ui">
@@ -2029,7 +2039,14 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 						) : null}
 					</div>
 				</Collapsible>
-			</div>
+			</>
+		);
+		if (sortIndex === undefined) return <div key={group.id} className={topSpacing}>{content()}</div>;
+		return (
+			<SortableWorkspaceGroup key={group.id} id={group.id} index={sortIndex} className={topSpacing}
+				disabled={workspaceFiltering || !(isPinned || (isCustomSorting && group.sortable))}>
+				{content}
+			</SortableWorkspaceGroup>
 		);
 	};
 
@@ -2158,6 +2175,9 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 	);
 
 	const projectGroups = groups.filter((group) => group.section === "projects");
+	const sidebarDndVisible = !isDesktopWindow || chatPanelVisible;
+	const projectGroupsSortable = sidebarDndVisible && isCustomSorting && !workspaceFiltering && projectGroups.length > 1;
+	const pinnedGroupsSortable = sidebarDndVisible && !workspaceFiltering && pinnedGroups.length > 1;
 	const compactNewChatSectionSpacing = isDesktopWindow;
 	const projectSection = (
 			<section aria-label={t("sidebar.projects")}>
@@ -2183,9 +2203,17 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 				</div>
 			</div>
 			<Collapsible open={!projectSectionCollapsed} duration="modal">
-				<div className="mt-0.5 flex flex-col">
-					{projectGroups.map((group) => renderWorkspaceGroup(group, false, "mt-0"))}
-				</div>
+				{projectGroupsSortable ? (
+					<DragDropProvider sensors={panelDragSensors} onDragEnd={(event) => finishWorkspaceGroupDrag(event, projectGroups, false)}>
+						<div className="mt-0.5 flex flex-col">
+							{projectGroups.map((group, index) => renderWorkspaceGroup(group, false, "mt-0", false, index))}
+						</div>
+					</DragDropProvider>
+				) : (
+					<div className="mt-0.5 flex flex-col">
+						{projectGroups.map((group) => renderWorkspaceGroup(group, false, "mt-0", false))}
+					</div>
+				)}
 			</Collapsible>
 		</section>
 	);
@@ -2496,7 +2524,18 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 						data-rail-active={page === "chat" ? "true" : undefined}
 						data-rail-preview={chatPreviewOpen ? "true" : undefined}
 						onPointerEnter={openChatPreview}
-						onPointerLeave={schedulePreviewPointerClose}
+						onPointerLeave={(event) => {
+							// Keep the chat/files segment expanded while the pointer moves
+							// from the previewed segment to other icons within the rail,
+							// so lower rail icons do not jump upward under the cursor.
+							if (railExpanded && page !== "chat") {
+								const nextTarget = event.relatedTarget;
+								if (nextTarget instanceof Node && event.currentTarget.closest(".inno-desktop-sidebar-rail")?.contains(nextTarget)) {
+									setHoldRailExpanded(true);
+								}
+							}
+							schedulePreviewPointerClose();
+						}}
 						onFocusCapture={openChatPreviewForFocus}
 						onBlurCapture={preview.scheduleClose}
 						onDoubleClick={() => {
@@ -2538,9 +2577,17 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 								className="inno-desktop-sidebar-rail-button"
 								aria-label={label}
 								aria-current={page === destination ? "page" : undefined}
-								onPointerEnter={destination === "notebook" ? openNotebookPreview : schedulePreviewPointerClose}
+								onPointerEnter={() => {
+									prefetchPage(destination);
+									if (destination === "notebook") openNotebookPreview();
+									else schedulePreviewPointerClose();
+								}}
 								onPointerLeave={destination === "notebook" ? schedulePreviewPointerClose : undefined}
-								onFocus={destination === "notebook" ? openNotebookPreviewForFocus : preview.scheduleClose}
+								onFocus={(event) => {
+									prefetchPage(destination);
+									if (destination === "notebook") openNotebookPreviewForFocus(event);
+									else preview.scheduleClose();
+								}}
 								onBlur={destination === "notebook" ? preview.scheduleClose : undefined}
 								onClick={() => navigateTo(destination)}
 								onDoubleClick={destination === "notebook" ? () => {

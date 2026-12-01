@@ -56,7 +56,7 @@ import {
 import type { SlashCommandItem } from "./chat/slash-command.js";
 import { WorkspaceSwitchConfirm } from "./chat/WorkspaceSwitchConfirm.js";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher.js";
-import { promptConfirm, Tooltip } from "./ui/index.js";
+import { promptConfirm, pushNotice, Tooltip } from "./ui/index.js";
 import { BtwPanel } from "./BtwPanel.js";
 import type { WorkspaceChoice } from "./WorkspaceSwitcher.js";
 import { DEFAULT_UPLOAD_MAX_BYTES, DEFAULT_UPLOAD_MAX_LABEL, getOversizedFiles } from "../utils/upload-limits.js";
@@ -149,13 +149,11 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 	const isUploadingRef = useRef(false);
 	isUploadingRef.current = isUploading;
 	const [attachMenuOpen, setAttachMenuOpen] = useState(false);
-	const [smartToast, setSmartToast] = useState<{ message: string; error?: boolean } | null>(null);
 	const [smartHasSlots, setSmartHasSlots] = useState(false);
 	const [smartPanel, setSmartPanel] = useState<SmartPanelState | null>(null);
 	const smartPanelRef = useRef<SmartPanelState | null>(null);
 	const [smartPanelRefresh, setSmartPanelRefresh] = useState(0);
 	const smartBoundFileCountRef = useRef(0);
-	const smartToastTimer = useRef<number | null>(null);
 	const smartHoverTimer = useRef<number | null>(null);
 	const smartHoverCloseTimer = useRef<number | null>(null);
 	const mirrorRef = useRef<HTMLDivElement | null>(null);
@@ -768,7 +766,9 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 					const nextWidth = entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
 					if (nextWidth > 0 && nextWidth !== width) {
 						width = nextWidth;
-						resizeInput();
+						// Coalesce into rAF so resizing the window never triggers a
+						// forced synchronous reflow inside the ResizeObserver pass.
+						scheduleResizeInput();
 					}
 				} else if (composerContent) {
 					syncComposerClearance(entry.borderBoxSize?.[0]?.blockSize ?? composerContent.getBoundingClientRect().height);
@@ -778,7 +778,7 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 		observer.observe(el, { box: "border-box" });
 		if (composerContent) observer.observe(composerContent, { box: "border-box" });
 		return () => observer.disconnect();
-	}, [isWelcome, resizeInput, syncComposerClearance]);
+	}, [isWelcome, scheduleResizeInput, syncComposerClearance]);
 
 	useLayoutEffect(() => {
 		resizeInput();
@@ -873,9 +873,12 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 	const smartInputEnabled = smartSettings?.enabled === true;
 
 	const showSmartToast = useCallback((message: string, error?: boolean) => {
-		setSmartToast({ message, error });
-		if (smartToastTimer.current !== null) window.clearTimeout(smartToastTimer.current);
-		smartToastTimer.current = window.setTimeout(() => setSmartToast(null), 2200);
+		pushNotice({
+			id: `chat-toast:${error ? "error" : "info"}:${message}`,
+			tone: error ? "danger" : "neutral",
+			title: message,
+			duration: error ? 5000 : 2600,
+		});
 	}, []);
 	const notifyUploadLimitExceeded = useCallback((count: number) => {
 		showSmartToast(t("chat.uploadTooLarge", "有 {{count}} 个文件超过 {{limit}} 上限，未添加。", {
@@ -888,9 +891,6 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 		if (oversized.length > 0) notifyUploadLimitExceeded(oversized.length);
 		return files.filter((file) => file.size <= DEFAULT_UPLOAD_MAX_BYTES);
 	}, [notifyUploadLimitExceeded]);
-	useEffect(() => () => {
-		if (smartToastTimer.current !== null) window.clearTimeout(smartToastTimer.current);
-	}, []);
 
 	const takeAttachment = useCallback((path: string): EngineAttachmentItem | undefined => {
 		const item = uploadsRef.current.find((entry) => entry.path === path || entry.fileName === path);
@@ -1717,9 +1717,6 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 			onCancel={closeWorkspaceSwitch}
 		/>
 	) : null;
-	const smartToastNode = smartToast ? (
-		<div className={`inno-smart-toast ${smartToast.error ? "is-error" : ""}`} role="status">{smartToast.message}</div>
-	) : null;
 	const btwControl = !isWelcome && sessions.currentSessionId ? (
 		<button
 			type="button"
@@ -1770,7 +1767,6 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 				topOverlay={<>{scheduledRunBanner}{queuePanel}</>}
 				questionHint={questionHint}
 				busyBlocker={busyBlocker}
-				smartToast={smartToastNode}
 				composer={renderComposer(t("chat.welcomePlaceholder"))}
 				wsError={wsError}
 				shortcuts={<HomeShortcuts workspaces={workspaces.list} selectedId={selectedWorkspaceId}
@@ -1823,7 +1819,6 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 			onJumpToLatest={jumpToLatest}
 			questionHint={questionHint}
 			busyBlocker={busyBlocker}
-			smartToast={smartToastNode}
 			composer={renderComposer(t("chat.composerPlaceholder"))}
 			btwControl={btwControl}
 			btwPanel={btwPanelNode}

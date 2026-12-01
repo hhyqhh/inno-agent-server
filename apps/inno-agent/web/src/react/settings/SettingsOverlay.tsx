@@ -53,7 +53,7 @@ export function SettingsOverlay() {
 
 	return (
 		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(32,33,36,0.45)] p-4 backdrop-blur-[2px] max-md:p-0"
+			className="inno-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-[rgba(32,33,36,0.45)] p-4 backdrop-blur-[2px] max-md:p-0"
 			onClick={() => appStore.closeSettings()}
 		>
 			{/* 980x680 card with a 208px left nav, mirroring the design mockup.
