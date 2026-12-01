@@ -38,6 +38,7 @@ import { useStoreSnapshot } from "./hooks.js";
 import { ChatComposer } from "./chat/ChatComposer.js";
 import { ContextUsage } from "./chat/ContextUsage.js";
 import { ChatConversation } from "./chat/ChatConversation.js";
+import { observeConversationLayout } from "./chat/conversation-layout.js";
 import { ScheduledRunBanner } from "./chat/ScheduledRunBanner.js";
 import { BusyBlocker, QuestionHint, QueuePanel } from "./chat/ChatStatusBanners.js";
 import { ChatUploadChips } from "./chat/ChatUploadChips.js";
