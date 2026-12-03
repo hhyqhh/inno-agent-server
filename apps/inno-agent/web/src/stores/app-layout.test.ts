@@ -22,7 +22,7 @@ describe("fitPanelLayout", () => {
 		expect(fitPanelLayout(1178, false, "half", 520, true)).toEqual({
 			sidebarCollapsed: false, workspaceMode: "half", workspaceWidth: 320,
 		});
-		expect(getMaximumWorkspaceWidth(1178, false, "half", true)).toBe(320);
+		expect(getMaximumWorkspaceWidth(1046, false, "half", true)).toBe(320);
 		// One pixel below the quarter-panel boundary still cannot fit a split.
 		expect(fitPanelLayout(851, true, "quarter", 240, true)).toBeNull();
 	});
@@ -37,8 +37,8 @@ describe("fitPanelLayout", () => {
 	});
 
 	it("fits desktop workspace splits around the rail and collapsible Chat panel", () => {
-		expect(getMaximumWorkspaceWidth(960, true, "quarter", true)).toBe(348);
-		expect(fitPanelLayout(910, false, "half", 560, true)).toEqual({
+		expect(getMaximumWorkspaceWidth(828, true, "quarter", true)).toBe(348);
+		expect(fitPanelLayout(778, false, "half", 560, true)).toEqual({
 			sidebarCollapsed: true,
 			workspaceMode: "quarter",
 			workspaceWidth: 298,
@@ -65,19 +65,19 @@ describe("fitPanelLayout", () => {
 		expect(getEffectiveSidebarWidth(100)).toBe(220);
 		expect(getEffectiveSidebarWidth(900)).toBe(480);
 		expect(getEffectiveSidebarWidth(Number.NaN)).toBe(246);
-		expect(getMaximumSidebarWidth(1360, 400)).toBe(348);
-		expect(getMaximumSidebarWidth(860, 0)).toBe(248);
-		expect(getMaximumSidebarWidth(860, 400, true)).toBe(480);
+		expect(getMaximumSidebarWidth(1228, 400)).toBe(348);
+		expect(getMaximumSidebarWidth(728, 0)).toBe(248);
+		expect(getMaximumSidebarWidth(728, 400, true)).toBe(480);
 		expect(getMaximumSidebarWidth(400, 0, true)).toBe(340);
 	});
 	it("limits resize previews to the space the current layout can actually use", () => {
-		expect(getMaximumWorkspaceWidth(900, true, "quarter")).toBe(340);
-		expect(getMaximumWorkspaceWidth(1460, false, "half")).toBe(636);
+		expect(getMaximumWorkspaceWidth(768, true, "quarter")).toBe(340);
+		expect(getMaximumWorkspaceWidth(1328, false, "half")).toBe(636);
 		expect(getMaximumWorkspaceWidth(2560, true, "half")).toBe(920);
 	});
 
 	it("keeps the chat baseline when the workspace is resized too wide", () => {
-		expect(fitPanelLayout(860, true, "half", 920)).toEqual({
+		expect(fitPanelLayout(728, true, "half", 920)).toEqual({
 			sidebarCollapsed: true,
 			workspaceMode: "quarter",
 			workspaceWidth: 300,
@@ -85,7 +85,7 @@ describe("fitPanelLayout", () => {
 	});
 
 	it("fits both panels by reducing the workspace width", () => {
-		expect(fitPanelLayout(1460, false, "half", 920)).toEqual({
+		expect(fitPanelLayout(1328, false, "half", 920)).toEqual({
 			sidebarCollapsed: false,
 			workspaceMode: "half",
 			workspaceWidth: 636,
@@ -93,7 +93,7 @@ describe("fitPanelLayout", () => {
 	});
 
 	it("prioritizes the requested workspace over the sidebar when needed", () => {
-		expect(fitPanelLayout(1060, false, "half", 560)).toEqual({
+		expect(fitPanelLayout(928, false, "half", 560)).toEqual({
 			sidebarCollapsed: true,
 			workspaceMode: "half",
 			workspaceWidth: 500,
@@ -101,17 +101,17 @@ describe("fitPanelLayout", () => {
 	});
 
 	it("returns no layout when even the smallest workspace would squeeze chat", () => {
-		expect(fitPanelLayout(760, true, "half", 560)).toBeNull();
+		expect(fitPanelLayout(628, true, "half", 560)).toBeNull();
 	});
 
 	it("returns null without collapsing the sidebar when collapsing would not help either", () => {
 		// At this width, even fully collapsing the sidebar leaves less room than
 		// the smallest workspace needs, so the caller must not collapse it for nothing.
-		expect(fitPanelLayout(760, false, "half", 560)).toBeNull();
+		expect(fitPanelLayout(628, false, "half", 560)).toBeNull();
 	});
 
 	it("collapses the sidebar on its own when that is what makes the panel fit", () => {
-		expect(fitPanelLayout(840, false, "half", 560)).toEqual({
+		expect(fitPanelLayout(708, false, "half", 560)).toEqual({
 			sidebarCollapsed: true,
 			workspaceMode: "quarter",
 			workspaceWidth: 280,

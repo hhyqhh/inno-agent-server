@@ -287,6 +287,20 @@ inno-app-shell {
 	z-index: 6;
 }
 
+.app-layout-desktop-sidebar-scrim {
+	position: fixed;
+	/* Match the rounded desktop content panel bounds so the scrim never bleeds
+	   as sharp rectangular corners outside the panel frame. */
+	inset: calc(var(--inno-windows-titlebar-height, 0px) + var(--inno-window-chrome-height) + 2px) 3px 3px var(--sidebar-rail-w, 52px);
+	z-index: 5;
+	border-radius: var(--inno-desktop-panel-radius, 16px);
+	background: rgba(15, 23, 42, 0.16);
+}
+
+:root[data-theme="dark"] .app-layout-desktop-sidebar-scrim {
+	background: rgba(2, 6, 23, 0.36);
+}
+
 :root:not([data-theme="dark"]) .app-layout--desktop .inno-desktop-sidebar-panel {
 	border-color: var(--inno-desktop-card-border, var(--inno-border));
 }
@@ -1096,7 +1110,7 @@ inno-app-shell {
 	height: var(--inno-window-chrome-height);
 	min-height: var(--inno-window-chrome-height);
 	padding-left: calc(var(--inno-window-chrome-control-left) + var(--inno-window-chrome-control-size) * 3 + 16px);
-	padding-top: 10px;
+	padding-top: 12px;
 	padding-right: calc(var(--inno-chat-title-clearance, var(--inno-chat-action-right)) + var(--inno-chat-action-width) + 8px);
 	border-bottom: 0;
 	background: transparent;
@@ -1173,7 +1187,7 @@ inno-app-shell {
 
 .inno-window-chrome-page-title {
 	margin-left: 8px;
-	font-size: 14.5px;
+	font-size: var(--inno-font-size-body-sm);
 	font-weight: 600;
 	line-height: var(--inno-window-chrome-control-size);
 	color: var(--inno-text);
@@ -1640,7 +1654,7 @@ inno-app-shell {
 .inno-workspace-tab-dirty {
 	flex: 0 0 auto;
 	margin-left: 1px;
-	font-size: 15px;
+	font-size: calc(var(--inno-ui-font-size) + 1px);
 	line-height: 1;
 	color: var(--inno-accent);
 }
@@ -1747,7 +1761,7 @@ inno-app-shell {
 }
 
 .app-layout--desktop:not(.app-layout--chat) .inno-feature-header h1 {
-	font-size: 14.5px;
+	font-size: var(--inno-font-size-body-sm);
 	font-weight: 600;
 }
 
@@ -1972,6 +1986,31 @@ inno-app-shell {
 
 	.inno-sidebar-scope > nav > * {
 		margin-block: 0;
+	}
+}
+
+/* Compact desktop windows (<=560px): keep toolbar control sizes and anchor
+   positions identical to wide windows so resizing or expanding panels never
+   shifts the chrome buttons; only collapse the workspace switcher to its
+   folder icon so the session title keeps readable space. */
+@media (max-width: 560px) {
+	.app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header .inno-conversation-heading {
+		gap: 6px;
+	}
+
+	/* Keep the icon-only workspace switcher unclipped; only the title truncates. */
+	.app-layout--desktop.app-layout--chat:not(.app-layout--workspace-full) .inno-window-chrome-chat-header .inno-conversation-workspace-control {
+		flex-shrink: 0;
+	}
+
+	.app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header .inno-workspace-switcher-trigger {
+		gap: 0;
+		padding: 4px 6px;
+	}
+
+	.app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header .inno-workspace-switcher-label,
+	.app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header .inno-workspace-switcher-chevron {
+		display: none;
 	}
 }
 

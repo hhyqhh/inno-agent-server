@@ -117,8 +117,26 @@ function BtwPanelContent() {
 		if (geometryFrameRef.current !== null && typeof window !== "undefined") {
 			window.cancelAnimationFrame(geometryFrameRef.current);
 		}
+		if (copyResetTimerRef.current !== null && typeof window !== "undefined") {
+			window.clearTimeout(copyResetTimerRef.current);
+		}
 		geometryFrameRef.current = null;
 	}, []);
+
+	const copyText = async (key: string, text: string) => {
+		if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
+		try {
+			await navigator.clipboard.writeText(text);
+			setCopiedKey(key);
+			if (copyResetTimerRef.current !== null) window.clearTimeout(copyResetTimerRef.current);
+			copyResetTimerRef.current = window.setTimeout(() => {
+				copyResetTimerRef.current = null;
+				setCopiedKey(null);
+			}, 1600);
+		} catch {
+			// Clipboard access can be denied by the browser; leave the action quiet.
+		}
+	};
 
 	useEffect(() => {
 		if (sessionId) void btwStore.setMainSession(sessionId);
@@ -223,7 +241,13 @@ function BtwPanelContent() {
 		if (!list || !btw.activeTab || !nearBottomRef.current) return;
 		list.scrollTop = list.scrollHeight;
 		btwStore.setScrollTop(sessionId ?? "", btw.activeTab.id, list.scrollTop);
-	}, [btw.activeTab?.id, btw.activeTab?.exchanges.length, btw.activeTab?.exchanges.at(-1)?.answer]);
+	}, [
+		btw.activeTab?.id,
+		btw.activeTab?.exchanges.length,
+		btw.activeTab?.exchanges.at(-1)?.answer,
+		btw.activeTab?.exchanges.at(-1)?.thinking,
+		btw.activeTab?.exchanges.at(-1)?.traceSteps?.length,
+	]);
 
 	// Keep the active tab fully visible in the strip: creating or switching to
 	// a tab beyond the scroll edge must not clip its label and close button.

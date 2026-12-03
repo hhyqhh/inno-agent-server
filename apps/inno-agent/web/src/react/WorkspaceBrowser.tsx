@@ -502,7 +502,7 @@ function Node({ node, style, dragHandle, onPreviewFile, isSidebar = false }: Nod
 			) : (
 				<>
 					<FileName name={node.data.name} className="min-w-0 flex-1" />
-					{node.isLeaf && <span className={isSidebar ? "inno-sidebar-file-size text-xs" : "text-[10px] opacity-50"}>{formatSize(node.data.size)}</span>}
+					{node.isLeaf && <span className={isSidebar ? "inno-sidebar-file-size text-xs" : "text-[length:var(--inno-font-size-2xs)] opacity-50"}>{formatSize(node.data.size)}</span>}
 				</>
 			)}
 		</div>
@@ -1269,7 +1269,7 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 				{/* Toolbar */}
 				<div className="inno-workspace-subheader inno-workspace-tree-toolbar flex h-10 items-center gap-1 border-b border-[var(--inno-border)] bg-[var(--inno-surface)] px-2.5">
 					<div className="min-w-0 flex-1">
-						<Tooltip label={activeWorkspaceName || t("workspace.title")}>
+						<Tooltip label={activeWorkspaceName || t("workspace.title")} tier="passive" onlyWhenTruncated>
 							<span className="flex max-w-[220px] items-center gap-1.5 truncate px-1 text-xs font-medium text-[var(--inno-text)]">
 								<FolderOpen size={14} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
 								{activeWorkspaceName || t("workspace.title")}
@@ -1342,7 +1342,7 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 
 				{multiSelectMode ? (
 					<div className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-accent-soft)] px-2">
-						<span className="min-w-0 flex-1 truncate text-[11px] text-[var(--inno-accent)]">
+						<span className="min-w-0 flex-1 truncate text-[length:var(--inno-font-size-micro)] text-[var(--inno-accent)]">
 							{selectedFileIds.length
 								? t("files.selectedCount", "Selected {{count}} files", { count: selectedFileIds.length })
 								: t("files.fileSelectionOnly", "Select files (folders cannot be selected)")}
@@ -1386,8 +1386,8 @@ export function WorkspaceBrowser({ onPreviewFile, dndManager, variant = "workspa
 											{artifactIcon(node.name)}
 										</span>
 										<span className="min-w-0 flex-1">
-											<FileName name={node.name} className={`block truncate font-medium text-[var(--inno-text)] ${isSidebar ? "text-sm" : "text-[13px]"}`} />
-											<span className={`mt-0.5 block text-[var(--inno-text-subtle)] ${isSidebar ? "text-xs" : "text-[11px]"}`}>{formatSize(node.size)}</span>
+											<FileName name={node.name} className={`block truncate font-medium text-[var(--inno-text)] ${isSidebar ? "text-sm" : "text-[length:var(--inno-font-size-caption)]"}`} />
+											<span className={`mt-0.5 block text-[var(--inno-text-subtle)] ${isSidebar ? "text-xs" : "text-[length:var(--inno-font-size-micro)]"}`}>{formatSize(node.size)}</span>
 										</span>
 									</Button>
 								);

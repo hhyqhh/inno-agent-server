@@ -33,25 +33,25 @@
 .inno-ui-button--xs {
 	min-height: 28px;
 	padding: 0 8px;
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 }
 
 .inno-ui-button--compact {
 	min-height: 20px;
 	padding: 0 6px;
-	font-size: 10px;
+	font-size: var(--inno-font-size-2xs);
 }
 
 .inno-ui-button--sm {
 	min-height: 32px;
 	padding: 0 12px;
-	font-size: 13px;
+	font-size: var(--inno-font-size-caption);
 }
 
 .inno-ui-button--md {
 	min-height: 36px;
 	padding: 0 14px;
-	font-size: 14px;
+	font-size: var(--inno-font-size-body-sm);
 }
 
 .inno-ui-button--pill {
@@ -72,7 +72,7 @@
 	border-radius: 6px;
 	background: var(--inno-surface);
 	color: var(--inno-text);
-	font-size: 14px;
+	font-size: var(--inno-font-size-body-sm);
 	font-weight: 400;
 	line-height: 1.25;
 	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), border-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out), box-shadow var(--inno-dur-ui) var(--inno-ease-out);
@@ -80,7 +80,7 @@
 
 :where(.inno-ui-input--sm) {
 	height: 28px;
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 }
 
 .inno-ui-input::placeholder,
@@ -153,7 +153,7 @@
 	border-radius: 6px;
 	background: var(--inno-surface);
 	color: var(--inno-text);
-	font-size: 14px;
+	font-size: var(--inno-font-size-body-sm);
 	font-weight: 400;
 	line-height: 1.4;
 	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), border-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out), box-shadow var(--inno-dur-ui) var(--inno-ease-out);
@@ -226,7 +226,7 @@
 	border-radius: 10px;
 	padding: 8px 14px;
 	text-align: left;
-	font-size: 13.5px;
+	font-size: var(--inno-font-size-caption);
 	line-height: 1.35;
 	color: var(--inno-text);
 }
@@ -286,6 +286,12 @@
 	min-height: 44px;
 	flex-direction: column;
 	justify-content: center;
+}
+
+:root[data-ui-scale="compact"] .app-layout--desktop .inno-sidebar-session-card {
+	min-height: 40px;
+	padding-top: 4px;
+	padding-bottom: 4px;
 }
 
 .inno-sidebar-group-sessions::before {
@@ -426,13 +432,13 @@
 .inno-ui-tabs--size-sm .inno-ui-tabs__trigger {
 	min-height: 36px;
 	padding: 0 10px;
-	font-size: 14px;
+	font-size: var(--inno-font-size-body-sm);
 }
 
 .inno-ui-tabs--size-compact .inno-ui-tabs__trigger {
 	min-height: 28px;
 	padding: 0 8px;
-	font-size: 13px;
+	font-size: var(--inno-font-size-caption);
 }
 
 .inno-ui-tabs__trigger:hover:not(:disabled) {
@@ -484,7 +490,7 @@
 	border-radius: 8px;
 	background: transparent;
 	color: var(--inno-text-muted);
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	font-weight: 400;
 	-webkit-app-region: no-drag;
 }
@@ -591,7 +597,7 @@
 	border-radius: 6px;
 	background: transparent;
 	color: var(--inno-text-subtle);
-	font-size: 12px;
+	font-size: var(--inno-font-size-body-xs);
 	font-weight: 500;
 	line-height: 1;
 	white-space: nowrap;
@@ -731,7 +737,7 @@
 	padding: 0 0.5rem;
 	border: 0;
 	border-radius: 0.4rem;
-	font-size: 0.6875rem;
+	font-size: var(--inno-font-size-micro);
 	font-weight: 550;
 	color: var(--inno-text-muted);
 }
@@ -1104,6 +1110,59 @@
 @media (prefers-reduced-motion: reduce) {
 	.inno-ui-rolling-label__item.is-entering,
 	.inno-ui-rolling-label__item.is-leaving {
+		animation: none;
+	}
+}
+
+/* ─── Skeleton shimmer ──────────────────────────────────────────────────────
+   Unified placeholder surface with a subtle horizontal light sweep across both
+   light and dark themes; degrades to a calm static fill under reduced motion. */
+.inno-skeleton {
+	position: relative;
+	overflow: hidden;
+	background-color: color-mix(in srgb, var(--inno-surface-muted) 90%, var(--inno-text) 5%);
+}
+
+.inno-skeleton::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	transform: translateX(-100%);
+	background: linear-gradient(
+		90deg,
+		transparent 0%,
+		color-mix(in srgb, var(--inno-surface) 78%, transparent) 50%,
+		transparent 100%
+	);
+	animation: inno-skeleton-shimmer 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+	pointer-events: none;
+}
+
+:root[data-theme="dark"] .inno-skeleton {
+	background-color: color-mix(in srgb, var(--inno-surface-muted) 88%, var(--inno-text) 4%);
+}
+
+:root[data-theme="dark"] .inno-skeleton::after {
+	background: linear-gradient(
+		90deg,
+		transparent 0%,
+		color-mix(in srgb, var(--inno-text) 9%, transparent) 50%,
+		transparent 100%
+	);
+}
+
+@keyframes inno-skeleton-shimmer {
+	0% {
+		transform: translateX(-100%);
+	}
+	100% {
+		transform: translateX(100%);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.inno-skeleton::after {
+		display: none;
 		animation: none;
 	}
 }

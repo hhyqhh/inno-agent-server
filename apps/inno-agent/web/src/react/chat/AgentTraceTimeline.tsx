@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import type { ChatTraceStep, ChatTraceStepStatus } from "../../types/chat.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
+import { settingsStore } from "../../stores/settings-store.js";
+import { useStoreSnapshot } from "../hooks.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { Button, IconButton, TabPanel, Tabs, Tooltip, getTabTriggerId } from "../ui/index.js";
 import { AnsweredQuestionCard } from "./AnsweredQuestionCard.js";

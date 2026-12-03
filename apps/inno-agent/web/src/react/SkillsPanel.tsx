@@ -35,6 +35,7 @@ import {
 	WORKBENCH_PAGE_SEARCH_CLASS,
 	WORKBENCH_PAGE_TOPBAR_CLASS,
 	workbenchPageTabClass,
+	WorkbenchPageTabCount,
 } from "./ui/index.js";
 import { InstalledSkillRow, LibrarySkillRow, SkillCategoryIcon, tileToneFor } from "./skills/SkillRow.js";
 import { stripSkillFrontmatter } from "../utils/skill-markdown.js";

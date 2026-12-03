@@ -119,9 +119,8 @@ describe("File start page", () => {
 		expect(screen.getByText("draft.md")).toBeTruthy();
 		expect(screen.queryByText("slides.pptx")).toBeNull();
 		for (const [kind, file] of [["ppt", "slides.pptx"], ["xls", "table.xlsx"], ["image", "photo.png"]]) {
-			const filter = screen.getByRole("button", { name: `workspaceStart.types.${kind}` });
-			fireEvent.click(filter);
-			expect(filter.getAttribute("aria-pressed")).toBe("true");
+			fireEvent.keyDown(screen.getByRole("button", { name: "筛选" }), { key: "Enter" });
+			fireEvent.click(screen.getByRole("menuitem", { name: `workspaceStart.types.${kind}` }));
 			expect(screen.getByText(file)).toBeTruthy();
 			expect(screen.queryByText("draft.md")).toBeNull();
 			expect(screen.queryByText("newer.md")).toBeNull();

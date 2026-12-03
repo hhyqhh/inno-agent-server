@@ -15,6 +15,7 @@ import {
 	IconButton,
 	Tooltip,
 	TabPanel,
+	WorkspacePanelSkeleton,
 	getTabTriggerId,
 } from "./ui/index.js";
 import { STREAMING_PREVIEW_TAB, WORKSPACE_PREVIEW_TABS_ID } from "./WorkspacePreviewTabs.js";
@@ -149,11 +150,7 @@ const WorkspaceBrowserContent = memo(function WorkspaceBrowserContent({ retryKey
 });
 
 function WorkspaceContentFallback() {
-	return (
-		<div className="flex h-full items-center justify-center bg-[var(--inno-workspace-bg)] text-xs text-[var(--inno-text-muted)]">
-			Loading panel...
-		</div>
-	);
+	return <WorkspacePanelSkeleton />;
 }
 
 function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onResizingChange, onPreviewFile, showFileTree = true, merged = false, showTerminalToggle = true }: WorkspacePanelProps) {

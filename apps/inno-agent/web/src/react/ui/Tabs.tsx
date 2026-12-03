@@ -153,7 +153,7 @@ export function Tabs<Value extends string>({
 						) : null}
 					</button>
 				);
-				return item.title && !item.disabled ? <Tooltip key={item.value} label={item.title}>{trigger}</Tooltip> : trigger;
+				return item.title && !item.disabled ? <Tooltip key={item.value} label={item.title} tier="info">{trigger}</Tooltip> : trigger;
 			})}
 		</div>
 	);
@@ -182,6 +182,9 @@ export const TabPanel = forwardRef<HTMLDivElement, TabPanelProps>(function TabPa
 
 export type SegmentedControlProps<Value extends string> = SelectableControlProps<Value> & {
 	variant?: "default" | "toolbar" | "rail";
+	shape?: "default" | "pill";
+	size?: "default" | "compact";
+	disabled?: boolean;
 	orientation?: "horizontal" | "vertical";
 	/** Rail only: keep trailing options mounted while collapsing to the first. */
 	collapsed?: boolean;
@@ -196,6 +199,9 @@ export function SegmentedControl<Value extends string>({
 	items,
 	ariaLabel,
 	variant = "default",
+	shape = "default",
+	size = "default",
+	disabled = false,
 	orientation = "horizontal",
 	collapsed = false,
 	onValuePreview,
@@ -205,14 +211,15 @@ export function SegmentedControl<Value extends string>({
 	// Removing the file option on hover close cut off its fade before the rail
 	// finished shrinking. Keep its node, but exclude it from all interaction.
 	const visibleItems = variant === "rail" && collapsed ? items.slice(0, 1) : items;
-	const selectedIndex = visibleItems.findIndex((item) => item.value === value && !item.disabled);
-	const firstEnabledIndex = visibleItems.findIndex((item) => !item.disabled);
+	const selectedIndex = visibleItems.findIndex((item) => item.value === value && (disabled || !item.disabled));
+	const firstEnabledIndex = disabled ? -1 : visibleItems.findIndex((item) => !item.disabled);
 
 	return (
 		<div
 			role="radiogroup"
 			aria-label={ariaLabel}
 			aria-orientation={orientation}
+			aria-disabled={disabled || undefined}
 			data-option-count={visibleItems.length}
 			data-selected-index={selectedIndex}
 			className={`inno-ui-segmented-control inno-ui-segmented-control--${variant}${className ? ` ${className}` : ""}`}

@@ -15,11 +15,7 @@ const MarkdownEditor = lazy(async () => {
 });
 
 function MarkdownEditorFallback() {
-	return (
-		<div className="flex h-full items-center justify-center bg-[var(--inno-surface)] text-xs text-[var(--inno-text-muted)]">
-			Loading editor...
-		</div>
-	);
+	return <EditorContentSkeleton />;
 }
 
 export function LazyMarkdownEditor({ value, onChange }: LazyMarkdownEditorProps) {

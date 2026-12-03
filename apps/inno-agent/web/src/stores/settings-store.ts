@@ -2,6 +2,34 @@ import { EventEmitter } from "./event-emitter.js";
 import { getSettings, switchBackendModel, upsertProvider, deleteProviderApi, deleteModelApi, saveChannelsSettings, saveMemorySettings, saveSmartInputSettings, saveMarkdownSettings, saveGithubSettings, saveTavilySettings, saveSandboxSettings, type MemorySettingsPatch, type SandboxSettingsPayload } from "../api/settings.js";
 import type { InnoSettings, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload } from "../types/settings.js";
 
+const UI_SCALE_STORAGE_KEY = "inno-ui-scale";
+
+export function applyUiScale(scale: UiScale | undefined): void {
+	const resolved: UiScale = scale === "compact" ? "compact" : "comfortable";
+	if (typeof document !== "undefined") {
+		document.documentElement.dataset.uiScale = resolved;
+	}
+	try {
+		if (typeof localStorage !== "undefined") {
+			localStorage.setItem(UI_SCALE_STORAGE_KEY, resolved);
+		}
+	} catch {
+		// Ignore storage failures (e.g. private browsing / restricted env).
+	}
+}
+
+// Fast-path hydration before /api/settings resolves so there is no font-size flash.
+try {
+	if (typeof document !== "undefined" && typeof localStorage !== "undefined") {
+		const cached = localStorage.getItem(UI_SCALE_STORAGE_KEY);
+		if (cached === "comfortable" || cached === "compact") {
+			document.documentElement.dataset.uiScale = cached;
+		}
+	}
+} catch {
+	// Ignore storage read failures.
+}
+
 interface SettingsStoreEvents {
 	change: void;
 }

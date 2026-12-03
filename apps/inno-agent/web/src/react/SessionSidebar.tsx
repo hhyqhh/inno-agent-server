@@ -75,6 +75,8 @@ import { getAuthSession, signOut, type AuthUser } from "../api/auth.js";
 
 interface SessionSidebarProps {
 	collapsed: boolean;
+	overlayOpen?: boolean;
+	onDismissOverlay?: () => void;
 	isDesktopWindow: boolean;
 	onOpenSearch: () => void;
 	onPreviewFile: (minimumWidth: number) => void | Promise<void>;
@@ -1072,16 +1074,20 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 	const preview = useSidebarPreview(sidebarPreviewEnabled, keepPreviewForFocus, undefined, previewOpenDelay);
 	const chatPreviewOpen = preview.previewOpen && previewSource === "chat" && canPreviewChat;
 	const notebookPreviewOpen = preview.previewOpen && previewSource === "notebook" && canPreviewNotebook;
-	const railExpanded = page === "chat" || chatPreviewOpen || holdRailExpanded;
+	const chatOverlayOpen = overlayOpen && workbenchSidebar && page === "chat";
+	const notebookOverlayOpen = overlayOpen && workbenchSidebar && page === "notebook";
+	const railExpanded = page === "chat" || chatPreviewOpen || chatOverlayOpen || holdRailExpanded;
 	// Page-only checks left collapsed chat previews locked to the committed panel.
 	// Both preview entry points use a temporary view without changing that selection.
-	const visibleSidebarView: SidebarView = chatPreviewOpen ? previewView : sidebarView;
-	const chatPanelVisible = ((!collapsed || isCollapsing) && page === "chat") || chatPreviewOpen;
+	const visibleSidebarView: SidebarView = chatPreviewOpen && !chatOverlayOpen ? previewView : sidebarView;
+	const chatPanelVisible = ((!collapsed || isCollapsing) && page === "chat") || chatPreviewOpen || chatOverlayOpen;
 	const chatPanelPreview = chatPreviewOpen
+		|| chatOverlayOpen
 		|| page !== "chat"
 		|| (collapsed && !isCollapsing && !suppressSidebarFade);
-	const notebookPanelVisible = ((!collapsed || isCollapsing) && page === "notebook") || notebookPreviewOpen;
+	const notebookPanelVisible = ((!collapsed || isCollapsing) && page === "notebook") || notebookPreviewOpen || notebookOverlayOpen;
 	const notebookPanelPreview = notebookPreviewOpen
+		|| notebookOverlayOpen
 		|| page !== "notebook"
 		|| (collapsed && !isCollapsing && !suppressSidebarFade);
 	const occupiedWorkspaceWidth = page === "chat" && (layout.workspaceMode === "half" || layout.workspaceMode === "quarter")
@@ -1709,6 +1715,7 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 			setHoldRailExpanded(false);
 		}
 		if (destination !== "chat") preview.closePreview();
+		if (destination !== page) onDismissOverlay?.();
 		appStore.setPage(destination);
 		if (!isDesktopWindow && typeof window !== "undefined" && window.matchMedia(`(max-width: ${CHAT_ONLY_BP}px)`).matches) {
 			appStore.setSidebarCollapsed(true);
@@ -1734,12 +1741,14 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		} else if (collapsed) {
 			preview.closePreview();
 		}
-	}, [collapsed, page, preview.closePreview]);
+		onDismissOverlay?.();
+	}, [collapsed, onDismissOverlay, page, preview.closePreview]);
 	const openSidebarFile = useCallback((minimumWidth: number) => {
 		setSidebarView("files");
 		navigateTo("chat");
+		onDismissOverlay?.();
 		return onPreviewFile(minimumWidth);
-	}, [navigateTo, onPreviewFile]);
+	}, [navigateTo, onDismissOverlay, onPreviewFile]);
 
 	const togglePinned = useCallback((id: string) => {
 		setPinnedSessionIds((current) => {
@@ -2541,7 +2550,8 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 						onDoubleClick={() => {
 							if (collapsed) {
 								preview.closePreview();
-								appStore.setSidebarCollapsed(false);
+								if (onExpandSidebar) onExpandSidebar();
+								else appStore.setSidebarCollapsed(false);
 							}
 						}}
 					>
@@ -2593,7 +2603,8 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 								onDoubleClick={destination === "notebook" ? () => {
 									if (collapsed) {
 										preview.closePreview();
-										appStore.setSidebarCollapsed(false);
+										if (onExpandSidebar) onExpandSidebar();
+										else appStore.setSidebarCollapsed(false);
 									}
 								} : undefined}
 							>
@@ -2689,7 +2700,14 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 					id="session-sidebar"
 					className={`inno-desktop-sidebar${collapsed ? " is-collapsed" : " is-expanded"}`}
 					onPointerLeave={schedulePreviewPointerClose}
-					onKeyDown={(event) => preview.handleKeyDown(event.nativeEvent)}
+					onKeyDown={(event) => {
+						if (event.key === "Escape" && !event.defaultPrevented && overlayOpen) {
+							event.preventDefault();
+							onDismissOverlay?.();
+							return;
+						}
+						preview.handleKeyDown(event.nativeEvent);
+					}}
 				>
 					{desktopRail}
 					{sidebarPreview}

@@ -9,7 +9,7 @@ import { useStoreSnapshot } from "./hooks.js";
 import {
 	Button,
 	IconButton,
-	Skeleton,
+	LearnerBodySkeleton,
 	WORKBENCH_PAGE_ACTIONS_CLASS,
 	WORKBENCH_PAGE_CONTAINER_CLASS,
 	WORKBENCH_PAGE_SCROLL_CLASS,

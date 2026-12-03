@@ -1,5 +1,5 @@
 import { EventEmitter } from "./event-emitter.js";
-import { askBtw, bringBackBtw, getBtwState, saveBtwState } from "../api/btw.js";
+import { askBtwStream, bringBackBtw, getBtwState, saveBtwState, type BtwAskOptions, type BtwStreamEvent } from "../api/btw.js";
 import type {
 	BtwExchange,
 	BtwSessionState,
@@ -15,6 +15,7 @@ interface BtwStoreEvents {
 }
 
 const INTERRUPTED_ERROR = "回答在应用关闭时中断，请重试";
+const STOPPED_ERROR = "已停止生成";
 const EMPTY_SESSION: BtwSessionState = { nextTabNumber: 1, activeTabId: null, tabs: [] };
 let nextId = 1;
 
@@ -83,6 +84,7 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 	private persistTimers = new Map<string, ReturnType<typeof setTimeout>>();
 	private persistQueue: Promise<void> = Promise.resolve();
 	private requestControllers = new Map<string, AbortController>();
+	private userStoppedExchanges = new Set<string>();
 	private bootInitialized = false;
 
 	panelOpen = false;
@@ -332,6 +334,10 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 			if (controller.signal.aborted || !this.exchangeFor(sessionId, tabId, exchangeId)) return;
 			this.updateExchange(sessionId, tabId, exchangeId, { status: "done", answer });
 		} catch (err) {
+			if (this.userStoppedExchanges.has(exchangeId)) {
+				this.finalizeStoppedExchange(sessionId, tabId, exchangeId);
+				return;
+			}
 			if (controller.signal.aborted || !this.exchangeFor(sessionId, tabId, exchangeId)) return;
 			this.updateExchange(sessionId, tabId, exchangeId, {
 				status: "error",
@@ -339,6 +345,7 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 			});
 		} finally {
 			this.requestControllers.delete(exchangeId);
+			this.userStoppedExchanges.delete(exchangeId);
 		}
 	}
 
@@ -394,6 +401,27 @@ export class BtwStoreImpl extends EventEmitter<BtwStoreEvents> {
 			...tab,
 			exchanges: tab.exchanges.map((exchange) => exchange.id === exchangeId ? { ...exchange, ...patch } : exchange),
 		}));
+	}
+
+	/** Update an exchange in memory during streaming without scheduling a PUT on every token. */
+	private updateExchangeTransient(
+		sessionId: string,
+		tabId: string,
+		exchangeId: string,
+		updater: (exchange: BtwExchange) => BtwExchange,
+	): void {
+		const current = this.sessions.get(sessionId);
+		if (!current) return;
+		const index = current.tabs.findIndex((tab) => tab.id === tabId);
+		if (index < 0) return;
+		const tabs = current.tabs.map((tab, tabIndex) => tabIndex === index
+			? {
+				...cloneTab(tab),
+				exchanges: tab.exchanges.map((exchange) => exchange.id === exchangeId ? updater(cloneExchange(exchange)) : exchange),
+			}
+			: tab);
+		this.sessions.set(sessionId, { ...current, tabs });
+		this.emit("change", undefined);
 	}
 
 	private updateTab(

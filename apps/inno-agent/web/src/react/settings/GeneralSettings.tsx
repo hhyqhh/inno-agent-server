@@ -79,6 +79,7 @@ function MarkdownMathToggle() {
 
 export function GeneralSettings() {
 	const { t } = useTranslation();
+	const isDesktopWindow = typeof window !== "undefined" && Boolean(window.innoDesktop);
 	return (
 		<>
 			<SettingsSection title={t("settings.tabs.general")} description={t("settings.sections.general.desc", "外观与语言偏好")}>

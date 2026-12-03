@@ -28,12 +28,7 @@ function formatDuration(ms?: number): string {
 
 export function JobRunHistoryList({ runs, isLoading }: JobRunHistoryListProps) {
 	if (isLoading && runs.length === 0) {
-		return (
-			<div className="flex items-center justify-center rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] py-12 text-xs text-[var(--inno-text-subtle)]">
-				<Spinner size={14} className="mr-2" />
-				<span>加载执行记录...</span>
-			</div>
-		);
+		return <JobRunHistorySkeleton />;
 	}
 
 	if (runs.length === 0) {
