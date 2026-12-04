@@ -216,7 +216,7 @@ npm run server
 
 ### 第三方许可
 
-预览侧 WYSIWYG 文档编辑器包含一个 **AGPL-3.0** 组件:[PPTist](https://github.com/pipipi-pikachu/PPTist)(pptx 编辑,经 `scripts/prepare-pptist.sh` 暂存 vendored 构建)。因此分发版 Web UI 对该组件承担 AGPL 义务;其源码与我们的修改在本仓库可得(钉住的 upstream commit 加 `scripts/patches/pptist-embed.patch`)。xlsx 编辑器 [Univer](https://github.com/dream-num/univer) 为 Apache-2.0。
+预览侧 WYSIWYG 文档编辑器包含一个 **AGPL-3.0** 组件:[PPTist](https://github.com/pipipi-pikachu/PPTist)(pptx 编辑,经 `scripts/prepare-pptist.sh` 暂存 vendored 构建)。因此分发版 Web UI 对该组件承担 AGPL 义务;其源码与我们的修改在本仓库可得(钉住的 upstream commit 加 `scripts/patches/pptist-embed.patch`)。xlsx 编辑器 [IronCalc](https://github.com/ironcalc/IronCalc)（`@ironcalc/wasm-xlsx`）为 **MIT OR Apache-2.0** 双许可，docx 编辑器 [EigenPal DOCX Editor](https://www.docx-editor.dev/)（`@docx-editor.dev/*`）为 **Apache-2.0**。
 
 ## 引用
 

@@ -59,6 +59,9 @@ export function HomeShortcuts({ workspaces, selectedId, onSelect, onOpenSession,
 	const [query, setQuery] = useState("");
 	const [range, setRange] = useState("week");
 	const [columns, setColumns] = useState(3);
+	const columnsRef = useRef(3);
+	const pendingFlipRectsRef = useRef<Map<string, DOMRect> | null>(null);
+	const activeFlipAnimationsRef = useRef<Set<Animation>>(new Set());
 	const board = useRef<HTMLDivElement>(null);
 	const pendingFocus = useRef<ShortcutKey | undefined>(undefined);
 	const addButton = useRef<HTMLButtonElement>(null);
@@ -110,16 +113,16 @@ export function HomeShortcuts({ workspaces, selectedId, onSelect, onOpenSession,
 		function applyWidth(width: number) {
 			if (width) setColumns(width < 360 ? 1 : width < 550 ? 2 : 3);
 		}
-		applyWidth(element.clientWidth);
+		applyWidth(element.clientWidth, false);
 		if (typeof ResizeObserver !== "function") {
-			const onResize = () => applyWidth(element.clientWidth);
+			const onResize = () => applyWidth(element.clientWidth, true);
 			window.addEventListener("resize", onResize);
 			return () => window.removeEventListener("resize", onResize);
 		}
 		// Read contentRect from the observer entry to avoid forced synchronous reflows during window resize.
 		const observer = new ResizeObserver((entries) => {
 			const entryWidth = entries[0]?.contentRect.width;
-			applyWidth(entryWidth || element.clientWidth);
+			applyWidth(entryWidth || element.clientWidth, true);
 		});
 		observer.observe(element);
 		return () => observer.disconnect();

@@ -75,10 +75,7 @@ curl http://localhost:5173/api/wiki/pages
 ### 生产模式
 
 ```bash
-# 编译前端到 web/dist/
-npm run web:build
-
-# 编译后端并启动（自动托管 web/dist/ 静态文件）
+# 并行编译后端与前端（自动产出 web/dist/ 并由后端托管）
 npm run build && npm run server
 ```
 
