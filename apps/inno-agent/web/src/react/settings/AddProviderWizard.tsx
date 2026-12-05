@@ -550,7 +550,7 @@ function AddModelDialog({
 
 							<div className="inno-settings-card grid gap-3 rounded-2xl bg-[var(--inno-settings-card-bg)] p-4">
 								{candidates.length > 0 ? (
-									<ul className="grid max-h-[260px] gap-2 overflow-y-auto pr-0.5">
+									<ul className="inno-stable-scroll grid max-h-[260px] gap-2 overflow-y-auto pr-0.5">
 										{visibleCandidates.map((m) => {
 											const added = !isEditMode && existingIds.has(m.id);
 											const checked = selected.has(m.id);

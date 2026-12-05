@@ -186,6 +186,7 @@ inno-app-shell {
 	min-height: 0;
 	flex: 1 1 auto;
 	overflow-y: auto;
+	scrollbar-gutter: stable;
 }
 
 /* The session/notebook list and main content share one rounded card. The navigation
