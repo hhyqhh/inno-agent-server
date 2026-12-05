@@ -1151,7 +1151,11 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		return () => window.removeEventListener("blur", handleWindowBlur);
 	}, [isDesktopWindow, preview.closePreview]);
 	const schedulePreviewPointerClose = useCallback(() => {
-		if (!sidebarResizingRef.current) preview.schedulePointerClose();
+		// Moving the pointer from a narrow hover-preview sidebar onto a portaled
+		// context/dropdown menu leaves the sidebar DOM; keep the preview open
+		// while a menu is active so the menu and its owner stay alive.
+		if (sidebarResizingRef.current || document.querySelector("[role='menu'][data-state='open']")) return;
+		preview.schedulePointerClose();
 	}, [preview.schedulePointerClose]);
 	const startSidebarResize = useCallback(() => {
 		sidebarResizingRef.current = true;

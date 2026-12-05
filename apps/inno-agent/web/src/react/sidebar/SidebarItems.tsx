@@ -1,6 +1,5 @@
 import { PanelDragHandle } from "../ui/PanelDrag.js";
 import { memo, useState, type CSSProperties, type FocusEvent, type ReactNode, type RefObject } from "react";
-import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
 	Archive,
@@ -381,9 +380,8 @@ export function GroupHeader({
 				</div>
 				{dragHandleRef ? <PanelDragHandle ref={dragHandleRef} label={t("common.movePanel", { name: group.name })} /> : null}
 			</div>
-			{menu ? createPortal(
-				<ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />,
-				document.body,
+			{menu ? (
+				<ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />
 			) : null}
 		</div>
 	);
@@ -615,9 +613,8 @@ export const SessionCard = memo(function SessionCard({
 					) : null}
 				</div>
 			</div>
-			{menu ? createPortal(
-				<ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />,
-				document.body,
+			{menu ? (
+				<ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />
 			) : null}
 		</div>
 	);
