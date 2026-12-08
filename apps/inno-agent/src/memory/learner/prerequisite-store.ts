@@ -1,8 +1,7 @@
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
-import { fileExists, readText } from "../../storage/file-store.js";
-import { parseFrontmatter } from "../l2/wiki-maintainer.js";
+import { logger } from "../../logger.js";
+import { l2Store, type L2Target } from "../l2/l2-backend.js";
 import type { ConfidenceLevel } from "../l2/types.js";
+import { parseFrontmatter } from "../l2/wiki-maintainer.js";
 import type { PrerequisiteEdge } from "./prerequisite-resolver.js";
 
 function clamp01(value: number): number {
@@ -15,35 +14,29 @@ function confidenceFromPage(value: ConfidenceLevel): number {
 	return 0.65;
 }
 
-function markdownFiles(dir: string): string[] {
-	if (!fileExists(dir)) return [];
-	const result: string[] = [];
-	for (const entry of readdirSync(dir, { withFileTypes: true })) {
-		const path = join(dir, entry.name);
-		if (entry.isDirectory()) result.push(...markdownFiles(path));
-		else if (entry.isFile() && entry.name.endsWith(".md")) result.push(path);
-	}
-	return result;
-}
-
 export interface LoadPrerequisiteOptions {
 	scope?: string;
 }
 
 /**
- * Read explicit prerequisite edges from L2 concept-page frontmatter.
+ * Read explicit prerequisite edges from L2 concept-page frontmatter via
+ * {@link L2Backend} (PgL2Backend in production, FileL2Backend in unit tests).
  * Ordinary wikilinks are intentionally ignored because relatedness is not a
  * directional teaching dependency.
  */
-export function loadPrerequisiteEdges(
-	l2DataDir: string | undefined,
+export async function loadPrerequisiteEdges(
+	l2Target: L2Target | undefined,
 	targetConceptId: string,
 	options: LoadPrerequisiteOptions = {},
-): PrerequisiteEdge[] {
-	if (!l2DataDir || !targetConceptId.trim()) return [];
+): Promise<PrerequisiteEdge[]> {
+	if (!l2Target || !targetConceptId.trim()) return [];
+	const backend = l2Store(l2Target);
+	const paths = (await backend.listPaths("wiki/concepts")).filter((path) => path.endsWith(".md"));
 	const edges: PrerequisiteEdge[] = [];
-	for (const path of markdownFiles(join(l2DataDir, "wiki", "concepts"))) {
-		const parsed = parseFrontmatter(readText(path));
+	for (const path of paths) {
+		const raw = await backend.readText(path);
+		if (!raw) continue;
+		const parsed = parseFrontmatter(raw);
 		const frontmatter = parsed.frontmatter;
 		if (!frontmatter || frontmatter.concept_id !== targetConceptId) continue;
 		for (const item of frontmatter.prerequisites ?? []) {
@@ -61,5 +54,6 @@ export function loadPrerequisiteEdges(
 			});
 		}
 	}
+	logger.debug({ targetConceptId, scannedPages: paths.length, edges: edges.length }, "L1 prerequisite edges loaded from L2");
 	return edges;
 }

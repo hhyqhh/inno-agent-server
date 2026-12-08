@@ -7,7 +7,7 @@ import { serializeFrontmatter } from "../l2/wiki-maintainer.js";
 import { loadPrerequisiteEdges } from "./prerequisite-store.js";
 
 describe("L2 prerequisite store", () => {
-	it("loads explicit teaching dependencies and ignores ordinary links", () => {
+	it("loads explicit teaching dependencies and ignores ordinary links", async () => {
 		const root = mkdtempSync(join(tmpdir(), "inno-prerequisites-"));
 		try {
 			const conceptsDir = join(root, "wiki", "concepts");
@@ -35,7 +35,7 @@ describe("L2 prerequisite store", () => {
 			});
 			writeText(join(conceptsDir, "inclined-plane.md"), `${frontmatter}\n正文链接到 [[摩擦力]]。`);
 
-			const edges = loadPrerequisiteEdges(root, "physics.inclined_plane_acceleration");
+			const edges = await loadPrerequisiteEdges(root, "physics.inclined_plane_acceleration");
 			expect(edges).toHaveLength(1);
 			expect(edges[0]).toMatchObject({
 				prerequisite_concept_id: "physics.force_decomposition",

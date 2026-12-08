@@ -5,7 +5,7 @@ import type {
 	Misconception,
 	LearnerPreferences,
 } from "./types.js";
-import { loadProfile, saveProfile } from "./profile-store.js";
+import { mutateProfile, type L1Target } from "./profile-store.js";
 
 /**
  * Describes a partial update to the learner profile.
@@ -111,11 +111,11 @@ export function applyProfileUpdate(profile: LearnerProfile, update: ProfileUpdat
 
 }
 
-export function updateProfile(dataDir: string, update: ProfileUpdate): LearnerProfile {
-	const profile = loadProfile(dataDir);
-	applyProfileUpdate(profile, update);
-	saveProfile(dataDir, profile);
-	return profile;
+export function updateProfile(target: L1Target, update: ProfileUpdate): Promise<LearnerProfile> {
+	return mutateProfile(target, (profile) => {
+		applyProfileUpdate(profile, update);
+		return { save: true, result: profile };
+	});
 }
 
 export function applyProfilePatch(profile: LearnerProfile, patch: ProfilePatch): void {
@@ -181,9 +181,9 @@ export function applyProfilePatch(profile: LearnerProfile, patch: ProfilePatch):
 	}
 }
 
-export function patchProfile(dataDir: string, patch: ProfilePatch): LearnerProfile {
-	const profile = loadProfile(dataDir);
-	applyProfilePatch(profile, patch);
-	saveProfile(dataDir, profile);
-	return profile;
+export function patchProfile(target: L1Target, patch: ProfilePatch): Promise<LearnerProfile> {
+	return mutateProfile(target, (profile) => {
+		applyProfilePatch(profile, patch);
+		return { save: true, result: profile };
+	});
 }

@@ -2,8 +2,16 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { defineInnoTool } from "../../agent/inno-tool.js";
-import { applyProfileOperationOnce, loadEvents, loadProfile, saveProfile } from "./profile-store.js";
-import { recordEventAndApplyProfileOnce, recordEventAndUpdateProfile } from "./profile-store.js";
+import {
+	applyProfileOperationOnce,
+	loadEvents,
+	loadProfile,
+	recordEventAndApplyProfileOnce,
+	recordEventAndUpdateProfile,
+	saveProfile,
+	type L1Target,
+} from "./profile-store.js";
+import type { L2Target } from "../l2/l2-backend.js";
 import { applyLearningEventToProfile } from "./auto-profile.js";
 import { buildContextPack } from "./context-pack.js";
 import { applyProfilePatch, applyProfileUpdate, patchProfile, updateProfile } from "./profile-updater.js";
@@ -90,10 +98,10 @@ const PreferencesSchema = Type.Object({
  * operation ID to make event/evidence writes safe across crash replay.
  */
 export function createLearnerTools(
-	dataDir: string | (() => string),
+	dataDir: L1Target | (() => L1Target),
 	learnerId: string,
 	isEnabled?: () => boolean,
-	l2DataDir?: string | (() => string),
+	l2DataDir?: L2Target | (() => L2Target),
 	isL2Enabled?: () => boolean,
 	getDurableOperationId?: (toolCallId: string) => string,
 ): ToolRegistration[] {
@@ -113,8 +121,9 @@ export function createLearnerTools(
 		parameters: Type.Object({}),
 		async execute() {
 			if (isEnabled && !isEnabled()) return disabledResult();
-			const profile = loadProfile(resolveDataDir());
-			const pack = buildContextPack(profile, loadEvents(resolveDataDir()));
+			const target = resolveDataDir();
+			const [profile, events] = await Promise.all([loadProfile(target), loadEvents(target)]);
+			const pack = buildContextPack(profile, events);
 			return {
 				content: [{ type: "text" as const, text: JSON.stringify(pack, null, 2) }],
 				details: {},
@@ -167,7 +176,7 @@ export function createLearnerTools(
 				const durableOperationId = getDurableOperationId?.(api.callId);
 				if (durableOperationId) {
 					event.dedupe_key = `record_learning_event:${durableOperationId}`;
-					const result = recordEventAndApplyProfileOnce(resolveDataDir(), event, (profile, persisted) => {
+					const result = await recordEventAndApplyProfileOnce(resolveDataDir(), event, (profile, persisted) => {
 						applyLearningEventToProfile(profile, persisted);
 					});
 					return {
@@ -180,7 +189,7 @@ export function createLearnerTools(
 						details: { event_id: result.event.event_id, profile_version: result.profile.version, duplicate: result.duplicate },
 					};
 				}
-				const profile = recordEventAndUpdateProfile(resolveDataDir(), event);
+				const profile = await recordEventAndUpdateProfile(resolveDataDir(), event);
 				return {
 					content: [
 						{
@@ -232,8 +241,9 @@ export function createLearnerTools(
 		async execute(params, api) {
 			try {
 				if (isEnabled && !isEnabled()) return disabledResult();
+				const target = resolveDataDir();
 				if (params.dedupe_key && !getDurableOperationId) {
-					const duplicate = loadEvents(resolveDataDir()).find((event) => event.dedupe_key === params.dedupe_key);
+					const duplicate = (await loadEvents(target)).find((event) => event.dedupe_key === params.dedupe_key);
 					if (duplicate) {
 						return {
 							content: [{ type: "text" as const, text: `学习证据已存在，跳过重复写入: ${duplicate.event_id}` }],
@@ -248,15 +258,15 @@ export function createLearnerTools(
 				const durableOperationId = getDurableOperationId?.(api.callId);
 				if (durableOperationId) {
 					event.dedupe_key = `record_learning_evidence:${durableOperationId}`;
-					const result = recordEventAndApplyProfileOnce(resolveDataDir(), event, (profile, persisted) => {
+					const result = await recordEventAndApplyProfileOnce(target, event, (profile, persisted, allEvents) => {
 						applyLearningEventToProfile(profile, persisted);
 						if (persisted.evidence) applyEvidenceToLinkedMisconception(profile, persisted.evidence);
-						const state = projectLearnerKnowledge(profile, loadEvents(resolveDataDir()))
+						const state = projectLearnerKnowledge(profile, allEvents)
 							.find((item) => item.concept_id === params.concept_id);
 						if (state) applyDerivedKnowledgeState(profile, state);
 						return state;
 					});
-					const state = result.value ?? projectLearnerKnowledge(result.profile, loadEvents(resolveDataDir()))
+					const state = result.value ?? projectLearnerKnowledge(result.profile, await loadEvents(target))
 						.find((item) => item.concept_id === params.concept_id);
 					return {
 						content: [{
@@ -273,14 +283,14 @@ export function createLearnerTools(
 						},
 					};
 				}
-				const profile = recordEventAndUpdateProfile(resolveDataDir(), event);
+				const profile = await recordEventAndUpdateProfile(target, event);
 				let profileChanged = event.evidence
 					? applyEvidenceToLinkedMisconception(profile, event.evidence)
 					: false;
-				const state = projectLearnerKnowledge(profile, loadEvents(resolveDataDir()))
+				const state = projectLearnerKnowledge(profile, await loadEvents(target))
 					.find((item) => item.concept_id === params.concept_id);
 				if (state) profileChanged = applyDerivedKnowledgeState(profile, state) || profileChanged;
-				if (profileChanged) saveProfile(resolveDataDir(), profile);
+				if (profileChanged) await saveProfile(target, profile);
 				return {
 					content: [{
 						type: "text" as const,
@@ -321,7 +331,7 @@ export function createLearnerTools(
 			try {
 				if (isEnabled && !isEnabled()) return disabledResult();
 				const stored = !isL2Enabled || isL2Enabled()
-					? loadPrerequisiteEdges(resolveL2DataDir(), params.target_concept_id, { scope: params.task_scope })
+					? await loadPrerequisiteEdges(resolveL2DataDir(), params.target_concept_id, { scope: params.task_scope })
 					: [];
 				const inferred = (params.prerequisites ?? []).map((item) => ({
 					target_concept_id: params.target_concept_id,
@@ -334,8 +344,9 @@ export function createLearnerTools(
 					rationale: item.rationale ?? "模型根据当前题目推断的候选前置知识。",
 					scope: item.scope ?? params.task_scope,
 				}));
-				const profile = loadProfile(resolveDataDir());
-				const states = projectLearnerKnowledge(profile, loadEvents(resolveDataDir()));
+				const target = resolveDataDir();
+				const [profile, events] = await Promise.all([loadProfile(target), loadEvents(target)]);
+				const states = projectLearnerKnowledge(profile, events);
 				const decision = evaluateTeachingEntry({
 					target_concept_id: params.target_concept_id,
 					task_scope: params.task_scope,
@@ -380,12 +391,12 @@ export function createLearnerTools(
 			try {
 				if (isEnabled && !isEnabled()) return disabledResult();
 				const mutation = getDurableOperationId
-					? applyProfileOperationOnce(
+					? await applyProfileOperationOnce(
 						resolveDataDir(),
 						`patch_learner_profile:${getDurableOperationId(api.callId)}`,
 						(profile) => applyProfilePatch(profile, params),
 					)
-					: { profile: patchProfile(resolveDataDir(), params), duplicate: false };
+					: { profile: await patchProfile(resolveDataDir(), params), duplicate: false };
 				const updated = mutation.profile;
 				return {
 					content: [
@@ -419,12 +430,12 @@ export function createLearnerTools(
 			try {
 				if (isEnabled && !isEnabled()) return disabledResult();
 				const mutation = getDurableOperationId
-					? applyProfileOperationOnce(
+					? await applyProfileOperationOnce(
 						resolveDataDir(),
 						`update_learner_profile:${getDurableOperationId(api.callId)}`,
 						(profile) => applyProfileUpdate(profile, params),
 					)
-					: { profile: updateProfile(resolveDataDir(), params), duplicate: false };
+					: { profile: await updateProfile(resolveDataDir(), params), duplicate: false };
 				const updated = mutation.profile;
 				return {
 					content: [
@@ -450,7 +461,7 @@ export function createLearnerTools(
 		parameters: Type.Object({}),
 		async execute() {
 			if (isEnabled && !isEnabled()) return disabledResult();
-			const profile = loadProfile(resolveDataDir());
+			const profile = await loadProfile(resolveDataDir());
 			const summary = [
 				`学习者 ID: ${profile.learner_id}`,
 				`版本: ${profile.version}`,

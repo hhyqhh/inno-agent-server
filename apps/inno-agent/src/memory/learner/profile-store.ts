@@ -1,124 +1,82 @@
-import { join } from "node:path";
-import { readJson, writeJson, appendJsonl, readJsonl, readJsonlTail } from "../../storage/file-store.js";
-import { type LearnerProfile, type LearningEvent, createDefaultProfile } from "./types.js";
-import { applyLearningEventToProfile } from "./auto-profile.js";
+import {
+	resolveL1Backend,
+	type IdempotentLearningEventResult,
+	type IdempotentProfileResult,
+	type L1Target,
+} from "./l1-backend.js";
+import type { LearnerProfile, LearningEvent } from "./types.js";
 
-const PROFILE_FILE = "profile.json";
-const EVENTS_FILE = "events.jsonl";
-
-/** events.jsonl is rolled to a timestamped archive once it exceeds this size. */
-const EVENTS_MAX_BYTES = 10 * 1024 * 1024;
-
-/**
- * Tail window for `loadRecentEvents`. Events are small JSON records, so this
- * holds far more than the handful a context pack needs — while never
- * re-reading the whole (up to EVENTS_MAX_BYTES) log.
- */
-const EVENTS_TAIL_BYTES = 256 * 1024;
+export type { IdempotentLearningEventResult, IdempotentProfileResult, L1Target };
 
 /**
  * Load the learner profile. Returns a default empty profile if not found.
  */
-export function loadProfile(dataDir: string): LearnerProfile {
-	return readJson<LearnerProfile>(join(dataDir, PROFILE_FILE), createDefaultProfile());
+export function loadProfile(target: L1Target): Promise<LearnerProfile> {
+	return resolveL1Backend(target).loadProfile();
 }
 
 /**
  * Save the learner profile (increments version, updates timestamp).
  */
-export function saveProfile(dataDir: string, profile: LearnerProfile): void {
-	profile.version += 1;
-	profile.updated_at = new Date().toISOString();
-	writeJson(join(dataDir, PROFILE_FILE), profile);
+export function saveProfile(target: L1Target, profile: LearnerProfile): Promise<void> {
+	return resolveL1Backend(target).saveProfile(profile);
 }
 
 /**
- * Record a learning event by appending to events.jsonl. The log is rotated at
- * EVENTS_MAX_BYTES; `loadEvents` (and therefore `rebuildProfileFromEvents`)
- * only replays the current segment — older segments stay on disk as archives.
+ * Atomically read, mutate, and optionally persist the learner profile.
+ * Under PgL1Backend this holds a row-level lock across the read-modify-write.
  */
-export function recordEvent(dataDir: string, event: LearningEvent): boolean {
-	if (event.dedupe_key) {
-		const existing = readJsonl<LearningEvent>(join(dataDir, EVENTS_FILE));
-		if (existing.some((item) => item.dedupe_key === event.dedupe_key)) return false;
-	}
-	appendJsonl(join(dataDir, EVENTS_FILE), event, { maxBytes: EVENTS_MAX_BYTES });
-	return true;
+export function mutateProfile<R>(
+	target: L1Target,
+	mutate: (profile: LearnerProfile) => { save: boolean; result: R } | Promise<{ save: boolean; result: R }>,
+): Promise<R> {
+	return resolveL1Backend(target).mutateProfile(mutate);
+}
+
+/**
+ * Record a learning event, deduplicating by `dedupe_key` when set.
+ */
+export function recordEvent(target: L1Target, event: LearningEvent): Promise<boolean> {
+	return resolveL1Backend(target).recordEvent(event);
 }
 
 /**
  * Record a learning event and immediately fold deterministic signals into the
- * learner profile. This makes L1 useful even when the model only remembers to
- * record an event and skips a separate profile update call.
+ * learner profile.
  */
-export function recordEventAndUpdateProfile(dataDir: string, event: LearningEvent): LearnerProfile {
-	const recorded = recordEvent(dataDir, event);
-	const profile = loadProfile(dataDir);
-	if (!recorded) return profile;
-	if (applyLearningEventToProfile(profile, event)) {
-		saveProfile(dataDir, profile);
-	}
-	return profile;
+export function recordEventAndUpdateProfile(target: L1Target, event: LearningEvent): Promise<LearnerProfile> {
+	return resolveL1Backend(target).recordEventAndUpdateProfile(event);
 }
 
-export interface IdempotentLearningEventResult<T> {
-	profile: LearnerProfile;
-	event: LearningEvent;
-	value?: T;
-	duplicate: boolean;
-}
-
-/** Apply a durable event and every derived profile mutation exactly once per
- * operation ID. The event is appended first; the applied marker and all profile
- * changes are then persisted together. A retry after either write resumes
- * without duplicating the event or folding its signals into the profile twice. */
+/**
+ * Apply a durable event and every derived profile mutation exactly once per
+ * operation ID.
+ */
 export function recordEventAndApplyProfileOnce<T>(
-	dataDir: string,
+	target: L1Target,
 	event: LearningEvent,
-	apply: (profile: LearnerProfile, persistedEvent: LearningEvent) => T,
-): IdempotentLearningEventResult<T> {
-	const operationId = event.dedupe_key?.trim();
-	if (!operationId) throw new Error("An idempotent learning event requires a dedupe_key");
-	const existing = loadEvents(dataDir).find((item) => item.dedupe_key === operationId);
-	const persistedEvent = existing ?? event;
-	const current = loadProfile(dataDir);
-	if (current.applied_operation_ids?.includes(operationId)) {
-		return { profile: current, event: persistedEvent, duplicate: true };
-	}
-	if (!existing) recordEvent(dataDir, event);
-	const profile = loadProfile(dataDir);
-	const value = apply(profile, persistedEvent);
-	profile.applied_operation_ids = [...(profile.applied_operation_ids ?? []), operationId];
-	saveProfile(dataDir, profile);
-	return { profile, event: persistedEvent, value, duplicate: false };
+	apply: (
+		profile: LearnerProfile,
+		persistedEvent: LearningEvent,
+		allEvents: LearningEvent[],
+	) => T | Promise<T>,
+): Promise<IdempotentLearningEventResult<T>> {
+	return resolveL1Backend(target).recordEventAndApplyProfileOnce(event, apply);
 }
 
-export interface IdempotentProfileResult {
-	profile: LearnerProfile;
-	duplicate: boolean;
-}
-
-/** Apply a direct profile mutation and its replay marker in one atomic profile
- * write. This is required for append/delta operations replayed by pi-durable. */
+/**
+ * Apply a direct profile mutation and its replay marker in one atomic write.
+ */
 export function applyProfileOperationOnce(
-	dataDir: string,
+	target: L1Target,
 	operationId: string,
-	apply: (profile: LearnerProfile) => void,
-): IdempotentProfileResult {
-	const id = operationId.trim();
-	if (!id) throw new Error("An idempotent profile mutation requires an operation ID");
-	const profile = loadProfile(dataDir);
-	if (profile.applied_operation_ids?.includes(id)) return { profile, duplicate: true };
-	apply(profile);
-	profile.applied_operation_ids = [...(profile.applied_operation_ids ?? []), id];
-	saveProfile(dataDir, profile);
-	return { profile, duplicate: false };
+	apply: (profile: LearnerProfile) => void | Promise<void>,
+): Promise<IdempotentProfileResult> {
+	return resolveL1Backend(target).applyProfileOperationOnce(operationId, apply);
 }
 
 /**
  * Check whether the learner profile is effectively empty (new user).
- * Returns true when no goals, knowledge states, summary, or preferences
- * have been recorded — indicating a first-time user who needs onboarding.
  */
 export function isProfileEmpty(profile: LearnerProfile): boolean {
 	return profile.goals.length === 0
@@ -129,19 +87,15 @@ export function isProfileEmpty(profile: LearnerProfile): boolean {
 }
 
 /**
- * Load all recorded learning events. Full replay — used by
- * `rebuildProfileFromEvents`. Per-turn callers should use `loadRecentEvents`.
+ * Load all recorded learning events in chronological order.
  */
-export function loadEvents(dataDir: string): LearningEvent[] {
-	return readJsonl<LearningEvent>(join(dataDir, EVENTS_FILE));
+export function loadEvents(target: L1Target): Promise<LearningEvent[]> {
+	return resolveL1Backend(target).loadEvents();
 }
 
 /**
- * Load only the most recent learning events, read from the tail of
- * events.jsonl. The per-turn context pack needs just the last few events, so
- * it must not re-read and re-parse the whole (rotated, up to EVENTS_MAX_BYTES)
- * log on every turn.
+ * Load only the most recent learning events in chronological order.
  */
-export function loadRecentEvents(dataDir: string, count: number, tailBytes: number = EVENTS_TAIL_BYTES): LearningEvent[] {
-	return readJsonlTail<LearningEvent>(join(dataDir, EVENTS_FILE), tailBytes).slice(-count);
+export function loadRecentEvents(target: L1Target, count: number, tailBytes?: number): Promise<LearningEvent[]> {
+	return resolveL1Backend(target).loadRecentEvents(count, tailBytes);
 }
