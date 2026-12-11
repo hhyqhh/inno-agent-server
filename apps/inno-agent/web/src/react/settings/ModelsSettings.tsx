@@ -10,7 +10,7 @@ import { Button, Checkbox, IconButton, Input, promptConfirm, Select, SelectConte
 import { SettingsSection } from "./primitives.js";
 import { formatTokens, modelKey } from "./shared.js";
 import { AddProviderWizard, EditProviderDialog, ProviderIcon } from "./AddProviderWizard.js";
-import { findPreset } from "./provider-presets.js";
+import { findPreset, presetDisplayName } from "./provider-presets.js";
 import { findCatalogModel } from "./model-catalog.js";
 import { BrandIcon } from "./BrandIcon.js";
 import { vendorIconForModel } from "./vendor-icons.js";
@@ -75,9 +75,9 @@ function ModelEditForm({ model, settings, onClose }: {
 	// Known catalog entry for this provider/model (falls back to cross-vendor
 	// lookup for custom providers); manual action only, so user customisations
 	// are never silently overwritten.
-	const providerPreset = findPreset(model.provider);
+	const providerPreset = findPreset(model.provider, provider?.baseUrl);
 	const presetMeta = findCatalogModel(form.modelId, providerPreset?.id);
-	const editModelBrandIcon = !providerPreset?.iconSrc ? vendorIconForModel(form.modelId) : undefined;
+	const editModelBrandIcon = (!providerPreset?.iconSrc || providerPreset.preferModelIcon) ? vendorIconForModel(form.modelId) : undefined;
 	function restorePreset() {
 		if (!presetMeta) return;
 		setForm({
@@ -138,10 +138,10 @@ function ModelEditForm({ model, settings, onClose }: {
 		<div className="bg-[var(--inno-surface-muted)]/35 p-4">
 			<div className="mb-3 flex items-center justify-between gap-2">
 				<div className="flex items-center gap-2">
-					{providerPreset?.iconSrc ? (
-						<ProviderIcon providerId={model.provider} size={20} />
-					) : editModelBrandIcon ? (
+					{editModelBrandIcon ? (
 						<BrandIcon icon={editModelBrandIcon} size={18} />
+					) : providerPreset?.iconSrc ? (
+						<ProviderIcon providerId={model.provider} baseUrl={provider?.baseUrl} size={20} />
 					) : null}
 					<span className="text-sm font-medium text-[var(--inno-text)]">{t("settings.editModel", "编辑模型")}</span>
 				</div>
@@ -261,7 +261,7 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 	// preset headers (e.g. two DeepSeek endpoints) surface their providerId/host.
 	const presetCounts = new Map<string, number>();
 	for (const providerId of groups.keys()) {
-		const presetId = findPreset(providerId)?.id;
+		const presetId = findPreset(providerId, settings.providers[providerId]?.baseUrl)?.id;
 		if (presetId) presetCounts.set(presetId, (presetCounts.get(presetId) ?? 0) + 1);
 	}
 
@@ -288,9 +288,11 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 			) : (
 				<div className="grid gap-3.5">
 					{[...groups.entries()].map(([providerId, providerModels]) => {
-						const preset = findPreset(providerId);
 						const providerConfig = settings.providers[providerId];
+						const preset = findPreset(providerId, providerConfig?.baseUrl);
+						const presetLabel = preset ? presetDisplayName(preset, i18n.language) : providerId;
 						const host = extractHost(providerConfig?.baseUrl);
+						const presetHost = extractHost(preset?.baseUrl);
 						const isDuplicatePreset = preset ? (presetCounts.get(preset.id) ?? 0) > 1 : false;
 						const showProviderIdTag = Boolean(preset && (isDuplicatePreset || providerId.toLowerCase() !== preset.id));
 
@@ -343,9 +345,9 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 											onClick={() => {
 												void promptConfirm({
 													message: t("settings.confirmDeleteProvider", {
-														provider: preset?.name ?? providerId,
+														provider: presetLabel,
 														count: providerModels.length,
-														defaultValue: `确定删除提供方「${preset?.name ?? providerId}」及其全部 ${providerModels.length} 个模型吗？`,
+														defaultValue: `确定删除提供方「${presetLabel}」及其全部 ${providerModels.length} 个模型吗？`,
 													}) ?? "",
 													confirmLabel: t("common.delete", "删除"),
 													danger: true,
