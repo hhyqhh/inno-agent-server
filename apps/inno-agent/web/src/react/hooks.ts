@@ -108,13 +108,18 @@ function observeSharedResize(el: Element, cb: ResizeCallback): () => void {
 	};
 }
 
-export function useTitleMarquee<T extends HTMLElement>(name: string, hovered: boolean) {
+export function useTitleMarquee<T extends HTMLElement>(name: string, hovered: boolean, enabled = true) {
 	const titleViewportRef = useRef<T>(null);
 	const titleMeasureRef = useRef<HTMLSpanElement>(null);
 	const [titleOverflowing, setTitleOverflowing] = useState(false);
 	const [titleShift, setTitleShift] = useState(0);
 
 	useEffect(() => {
+		if (!enabled) {
+			setTitleOverflowing((prev) => (prev ? false : prev));
+			setTitleShift((prev) => (prev === 0 ? prev : 0));
+			return;
+		}
 		const viewport = titleViewportRef.current;
 		const measure = titleMeasureRef.current;
 		if (!viewport || !measure) return;
@@ -132,14 +137,14 @@ export function useTitleMarquee<T extends HTMLElement>(name: string, hovered: bo
 			unobserveViewport();
 			unobserveMeasure();
 		};
-	}, [name]);
+	}, [name, enabled]);
 
 	const marqueeShift = titleShift + TITLE_MARQUEE_END_PADDING_PX;
 	return {
 		titleViewportRef,
 		titleMeasureRef,
-		titleOverflowing,
-		marqueeActive: titleOverflowing && hovered,
+		titleOverflowing: enabled && titleOverflowing,
+		marqueeActive: enabled && titleOverflowing && hovered,
 		marqueeShift,
 		titleMarqueeDuration: Math.max(0.05, marqueeShift / TITLE_MARQUEE_SPEED_PX_PER_SECOND),
 	};

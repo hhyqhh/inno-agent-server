@@ -173,6 +173,13 @@ function SessionTitleRow({
 					<span ref={titleMeasureRef} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 -z-10 w-max whitespace-nowrap">
 						{session.name}
 					</span>
+					{/* Measure overflow only while hovered so idle session rows avoid
+					    permanent ResizeObserver registrations and mask-image RenderSurfaces. */}
+					{hovered ? (
+						<span ref={titleMeasureRef} aria-hidden="true" className={`inno-sidebar-title pointer-events-none invisible absolute left-0 top-0 -z-10 w-max whitespace-nowrap ${titleWeightClass}`}>
+							{session.name}
+						</span>
+					) : null}
 				</div>
 			)}
 			<Tooltip label={fullTime} side="top" align="end">
