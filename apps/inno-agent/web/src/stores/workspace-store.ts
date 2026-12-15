@@ -90,7 +90,22 @@ function readRecentFiles(): RecentWorkspaceFile[] {
 
 export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 	tree: WorkspaceTree | null = null;
-	previewTabs: WorkspacePreviewTab[] = [];
+	private _previewTabs: WorkspacePreviewTab[] = [];
+	/** Unified visual order of closable right-workspace tabs (files, start pages, docked btw, docked terminals). */
+	tabOrder: string[] = [];
+
+	get previewTabs(): WorkspacePreviewTab[] {
+		return this._previewTabs;
+	}
+
+	set previewTabs(tabs: WorkspacePreviewTab[]) {
+		this._previewTabs = tabs;
+		if (this.tabOrder.length > 0) {
+			const livePreviewKeys = new Set(tabs.map((tab) => previewTabKey(tab)));
+			const next = this.tabOrder.filter((key) => isBtwTabKey(key) || isTerminalTabKey(key) || livePreviewKeys.has(key));
+			if (next.length !== this.tabOrder.length) this.tabOrder = next;
+		}
+	}
 	/** Persist only bounded open-history metadata; drafts remain owned by tabs. */
 	recentFiles: RecentWorkspaceFile[] = readRecentFiles();
 	activity: WorkspaceActivity = { files: [], trackingIncomplete: false };
@@ -147,6 +162,50 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 		this.emit("change", undefined);
 	}
 
+	/** Reconcile unified tabOrder against currently open tab keys without emitting. */
+	syncTabOrder(liveKeys: readonly string[]): string[] {
+		const liveSet = new Set(liveKeys);
+		const seen = new Set<string>();
+		const next: string[] = [];
+		for (const key of this.tabOrder) {
+			if (liveSet.has(key) && !seen.has(key)) {
+				seen.add(key);
+				next.push(key);
+			}
+		}
+		for (const key of liveKeys) {
+			if (!seen.has(key)) {
+				seen.add(key);
+				next.push(key);
+			}
+		}
+		if (next.length !== this.tabOrder.length || next.some((key, index) => key !== this.tabOrder[index])) {
+			this.tabOrder = next;
+		}
+		return this.tabOrder;
+	}
+
+	/** Replace an entry in tabOrder in place (e.g. start page navigated to a file or file renamed). */
+	private replaceTabOrderKey(oldKey: string, newKey: string): void {
+		if (oldKey === newKey) return;
+		const oldIndex = this.tabOrder.indexOf(oldKey);
+		if (oldIndex < 0) {
+			if (!this.tabOrder.includes(newKey)) this.tabOrder = [...this.tabOrder, newKey];
+			return;
+		}
+		const next = this.tabOrder.filter((key) => key !== newKey);
+		const targetIndex = next.indexOf(oldKey);
+		if (targetIndex >= 0) next[targetIndex] = newKey;
+		else next.push(newKey);
+		this.tabOrder = next;
+	}
+
+	private removeTabOrderKeys(keys: ReadonlySet<string>): void {
+		if (!keys.size || !this.tabOrder.length) return;
+		const next = this.tabOrder.filter((key) => !keys.has(key));
+		if (next.length !== this.tabOrder.length) this.tabOrder = next;
+	}
+
 	openStartPage(): void {
 		const startTabs = this.previewTabs.filter(isStartTab);
 		if (startTabs.length) {
@@ -191,6 +250,7 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 		const index = this.previewTabs.findIndex((tab) => previewTabKey(tab) === path);
 		if (index < 0) return;
 		this.previewTabs = this.previewTabs.filter((tab) => previewTabKey(tab) !== path);
+		this.removeTabOrderKeys(new Set([path]));
 		if (this.activePreviewPath === path) {
 			const next = this.previewTabs[Math.min(index, this.previewTabs.length - 1)];
 			this.activePreviewPath = next ? previewTabKey(next) : null;
@@ -239,7 +299,10 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 			if ((tab.workspaceId ?? null) !== workspaceId) continue;
 			if (tab.path !== oldPath && !tab.path.startsWith(`${oldPath}/`)) continue;
 			const nextPath = newPath + tab.path.slice(oldPath.length);
-			if (this.activePreviewPath === previewTabKey(tab)) this.activePreviewPath = previewTabKey({ ...tab, path: nextPath });
+			const oldKey = previewTabKey(tab);
+			const nextKey = previewTabKey({ ...tab, path: nextPath });
+			if (this.activePreviewPath === oldKey) this.activePreviewPath = nextKey;
+			this.replaceTabOrderKey(oldKey, nextKey);
 			tab.path = nextPath;
 			tab.name = nextPath.split("/").pop() || nextPath;
 			if (tab.file) tab.file = { ...tab.file, path: nextPath, name: tab.name };
@@ -322,14 +385,17 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 			// duplicate file tabs are not representable.
 			const startTab = this.previewTabs.find((item) => isStartTab(item) && previewTabKey(item) === this.activePreviewPath);
 			if (startTab) {
+				const startKey = previewTabKey(startTab);
 				const existing = this.previewTabs.find((item) => previewTabKey(item) === key);
 				if (existing) {
 					this.previewTabs = this.previewTabs.filter((item) => item !== startTab);
+					this.removeTabOrderKeys(new Set([startKey]));
 					tab = existing;
 				} else {
 					startTab.path = path;
 					startTab.name = path.split("/").pop() || path;
 					startTab.workspaceId = ownerWorkspaceId;
+					this.replaceTabOrderKey(startKey, key);
 					tab = startTab;
 				}
 			}
@@ -338,6 +404,7 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 		if (!tab) {
 			tab = { ...emptyFilePreview(), path, workspaceId: ownerWorkspaceId, name: path.split("/").pop() || path };
 			this.previewTabs = [...this.previewTabs, tab];
+			if (!this.tabOrder.includes(key)) this.tabOrder = [...this.tabOrder, key];
 		}
 		this.activePreviewPath = key;
 		this.streamingPreview = null;

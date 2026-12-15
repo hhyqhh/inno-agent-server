@@ -35,6 +35,7 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 		root.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 	}, [value, state.tabs.length]);
 	const close = (path: string) => {
+		const neighborKey = value === path ? pickNeighborWorkspaceTabKey(orderedTabKeys, path) : null;
 		workspaceStore.closePreview(path);
 		if (!workspaceStore.previewTabs.length && !workspaceStore.streamingPreview) {
 			// Only closing the final start page collapses the panel. Closing the
@@ -59,12 +60,39 @@ export function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean 
 		if (ctxMenu.path === STREAMING_PREVIEW_TAB) {
 			items.push({ label: t("files.closePreview", { name: state.stream?.title ?? "" }), onSelect: () => workspaceStore.clearStreamingPreview() });
 		} else {
-			const tab = state.tabs.find((item) => previewTabKey(item) === ctxMenu.path);
-			if (!tab) return [];
-			const index = state.tabs.indexOf(tab);
-			items.push({ label: t("files.closePreview", { name: isStartTab(tab) ? t("workspaceStart.tab") : tab.name }), onSelect: () => close(previewTabKey(tab)) });
-			if (state.tabs.length > 1) items.push({ label: t("files.closeOtherTabs"), onSelect: () => workspaceStore.closeOtherPreviews(previewTabKey(tab)) });
-			if (index < state.tabs.length - 1) items.push({ label: t("files.closeTabsToRight"), onSelect: () => workspaceStore.closePreviewsToRight(previewTabKey(tab)) });
+			const index = orderedTabKeys.indexOf(ctxMenu.path);
+			if (index < 0) return [];
+			if (isBtwTabKey(ctxMenu.path)) {
+				const btwTab = dockedBtwTabs.find((item) => btwTabKey(item.id) === ctxMenu.path);
+				if (!btwTab) return [];
+				items.push({ label: t("files.closePreview", { name: btwTabTitle(btwTab) }), onSelect: () => closeBtwTab(btwTab.id) });
+			} else if (isTerminalTabKey(ctxMenu.path)) {
+				const termTab = dockedTerminalTabs.find((item) => terminalTabKey(item.id) === ctxMenu.path);
+				if (!termTab) return [];
+				items.push({ label: t("terminal.closeTab", { name: terminalTabTitle(termTab) }), onSelect: () => closeTerminalTab(termTab.id) });
+			} else {
+				const tab = state.tabs.find((item) => previewTabKey(item) === ctxMenu.path);
+				if (!tab) return [];
+				items.push({ label: t("files.closePreview", { name: isStartTab(tab) ? t("workspaceStart.tab") : tab.name }), onSelect: () => close(ctxMenu.path) });
+			}
+			if (orderedTabKeys.length > 1) {
+				items.push({
+					label: t("files.closeOtherTabs"),
+					onSelect: () => closeTabKeys(orderedTabKeys.filter((key) => key !== ctxMenu.path), ctxMenu.path),
+				});
+			}
+			if (index < orderedTabKeys.length - 1) {
+				items.push({
+					label: t("files.closeTabsToRight"),
+					onSelect: () => closeTabKeys(orderedTabKeys.slice(index + 1), ctxMenu.path),
+				});
+			}
+		}
+		if (orderedTabKeys.length > 0) {
+			items.push({
+				label: t("files.closeAllTabs"),
+				onSelect: () => closeTabKeys(orderedTabKeys),
+			});
 		}
 		if (state.tabs.length > 0) items.push({ label: t("files.closeAllTabs"), onSelect: () => {
 			const onlyStartPage = state.tabs.length === 1 && isStartTab(state.tabs[0]);
