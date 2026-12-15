@@ -584,6 +584,12 @@
 .inno-ws-dialog-body > * {
 	min-width: 0;
 }
+/* Fill the dialog body height so short states (e.g. loading) center vertically without breaking scroll for tall forms. */
+.inno-ws-dialog-stage {
+	display: flex;
+	flex-direction: column;
+	flex: 1 0 auto;
+}
 
 .inno-ws-dialog-footer {
 	padding: 12px 20px;
