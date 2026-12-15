@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { DragDropManager } from "dnd-core";
 import { Tree, type NodeRendererProps } from "react-arborist";
@@ -40,6 +40,7 @@ import {
 import { InstalledSkillRow, LibrarySkillRow, SkillCategoryIcon, tileToneFor } from "./skills/SkillRow.js";
 import { stripSkillFrontmatter } from "../utils/skill-markdown.js";
 import { SkillDetailModal } from "./skills/SkillDetailModal.js";
+import { SkillDetailView } from "./skills/SkillDetailView.js";
 import { SkillScenarioModal } from "./skills/SkillScenarioModal.js";
 import "@earendil-works/pi-web-ui";
 
@@ -454,6 +455,7 @@ export function SkillsPanel({ dndManager }: { dndManager: DragDropManager }) {
 		skills: skillsStore.skills,
 		displayCopies: skillsStore.displayCopies,
 		selectedSkill: skillsStore.selectedSkill,
+		previewSkill: skillsStore.previewSkill,
 		isLoading: skillsStore.isLoading,
 		isUploading: skillsStore.isUploading,
 		error: skillsStore.error,
@@ -474,8 +476,14 @@ export function SkillsPanel({ dndManager }: { dndManager: DragDropManager }) {
 	}
 
 	const activeSkill = state.selectedSkill ? state.skills.find((s) => s.name === state.selectedSkill) : null;
-	const previewInstalledSkill = previewInstalledName ? state.skills.find((s) => s.name === previewInstalledName) ?? null : null;
-	const previewLibraryItem = previewLibraryName ? state.library.find((s) => s.name === previewLibraryName) ?? null : null;
+	const previewInstalledSkill = state.previewSkill
+		? state.skills.find((s) => s.name === state.previewSkill) ?? null
+		: null;
+	const previewLibraryItem = previewLibraryName
+		? state.library.find((s) => s.name === previewLibraryName) ?? null
+		: !previewInstalledSkill && state.previewSkill
+			? state.library.find((s) => s.name === state.previewSkill) ?? null
+			: null;
 	const scenarioSkill = scenarioSkillName ? state.skills.find((s) => s.name === scenarioSkillName) ?? null : null;
 	const pendingDeleteSkill = pendingDeleteName ? state.skills.find((s) => s.name === pendingDeleteName) ?? null : null;
 
@@ -506,9 +514,9 @@ export function SkillsPanel({ dndManager }: { dndManager: DragDropManager }) {
 	// Detail view — file browser
 	if (activeSkill) {
 		return (
-			<div className="mx-auto flex h-full w-full max-w-[1120px] flex-col px-6 py-4">
+			<div className="inno-skill-detail-canvas flex h-full w-full min-h-0 flex-col overflow-hidden">
 				<div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-					<SkillDetail
+					<SkillDetailView
 						skill={activeSkill}
 						displayCopy={state.displayCopies[activeSkill.name]}
 						onBack={() => skillsStore.deselectSkill()}

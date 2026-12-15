@@ -64,6 +64,7 @@ import { appStore, type AppPage } from "../stores/app-store.js";
 import { CHAT_ONLY_BP, canOpenWorkspaceBesideSidebar, DESKTOP_SIDEBAR_MIN_WIDTH, getEffectiveWorkspaceWidth, getMaximumSidebarWidth, WORKSPACE_DEFAULT_WIDTH } from "../stores/app-layout.js";
 import { chatStore } from "../stores/chat-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
+import { skillsStore } from "../stores/skills-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
 import type { WorkspaceMeta } from "../api/workspaces.js";
@@ -1720,6 +1721,12 @@ export function SessionSidebar({ collapsed, isDesktopWindow, onOpenSearch, onPre
 		}
 		if (destination !== "chat") preview.closePreview();
 		if (destination !== page) onDismissOverlay?.();
+		// Clicking the Skills nav icon always returns to the Skills Warehouse root
+		// rather than sticking on a previously opened file-tree source view.
+		if (destination === "skills") {
+			if (skillsStore.selectedSkill !== null) skillsStore.deselectSkill();
+			skillsStore.clearSkillPreview();
+		}
 		appStore.setPage(destination);
 		if (!isDesktopWindow && typeof window !== "undefined" && window.matchMedia(`(max-width: ${CHAT_ONLY_BP}px)`).matches) {
 			appStore.setSidebarCollapsed(true);

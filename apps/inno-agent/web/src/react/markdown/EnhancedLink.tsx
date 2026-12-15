@@ -1,10 +1,21 @@
 import { ExternalLink, ShieldCheck, X } from "lucide-react";
-import { Children, type ComponentProps, type MouseEvent, useMemo, useState } from "react";
+import { Children, createContext, type ComponentProps, type MouseEvent, useContext, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ExtraProps } from "streamdown";
 import { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from "../ui/index.js";
 
-type EnhancedLinkProps = ComponentProps<"a"> & ExtraProps;
+export interface MarkdownRelativeLinkHandler {
+	/** Resolve a relative href to a display/canonical target path, or null if non-navigable. */
+	resolve: (href: string) => string | null;
+	/** Open the resolved target (e.g. switch the active skill file). */
+	onOpen: (resolvedPath: string, rawHref: string) => void;
+}
+
+export const MarkdownRelativeLinkContext = createContext<MarkdownRelativeLinkHandler | null>(null);
+
+type EnhancedLinkProps = ComponentProps<"a"> & ExtraProps & {
+	"data-inno-relative-href"?: string;
+};
 
 function parseWebUrl(href: string | undefined): URL | null {
 	if (!href) return null;
@@ -36,7 +47,15 @@ function scrollToHeading(anchor: HTMLAnchorElement, href: string) {
 	}
 }
 
-export function EnhancedLink({ href, children, className, node: _node, onClick, ...props }: EnhancedLinkProps) {
+export function EnhancedLink({
+	href,
+	children,
+	className,
+	node: _node,
+	onClick,
+	"data-inno-relative-href": relativeHref,
+	...props
+}: EnhancedLinkProps) {
 	const { t } = useTranslation();
 	const [hovered, setHovered] = useState(false);
 	const [confirming, setConfirming] = useState(false);
