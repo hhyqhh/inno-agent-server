@@ -14,6 +14,10 @@
 6. **路径与配置单一入口**：
    - 运行时路径解析统一走 `apps/inno-agent/src/runtime.ts`，严禁在 `server.ts` 或业务代码中硬编码路径。
    - 配置读写统一走 `apps/inno-agent/src/config.ts`，严禁直接手写/覆盖 `config.json`。
+7. **禁止重复造轮子（优先使用成熟开源组件）**：
+   - 遇到通用能力（UI 基础组件、表单、表格、图表、解析、校验、日期处理、工具函数等），**严禁自行从零手写轮子**。
+   - 选型顺序：优先复用仓库现有依赖 → 仓库未覆盖时，优先选用社区流行、维护活跃、可信任的开源组件（参考前后端子目录 `AGENTS.md` 白名单）→ **仅在不存在任何成熟可信任的开源组件时，才允许自行编写**（并需在 PR/回复中说明原因）。
+   - 存量自研轮子一律冻结（只修 Bug、不扩新功能），渐进替换规则与边界见 `docs/guidelines/migration-roadmap.md`。
 
 ## 2. 仓库布局
 
@@ -63,6 +67,7 @@ npm run restart:fast   # 跳过编译仅重启
 - **DON'T**：不要在规范文档中维护易过时的静态统计数字（如总测试数、文件行数）。
 - **DON'T**：不要静默吞掉异常，不要在生产代码中残留 `console.log`（后端统一使用 `src/logger.ts`）。
 - **DON'T**：不要在前端新增 Lit 组件，不要在 Store 中直接调用 `fetch`。
+- **DON'T**：不要为已有同类依赖覆盖的能力重复引入竞品库（例如并存两套状态库、两套 Markdown 渲染或两套图谱库），也不要手写已有成熟开源替代方案的通用轮子；具体选型见前后端子目录 `AGENTS.md`。
 
 ## 5. 按需阅读导航（When doing X, read Y）
 
@@ -71,6 +76,7 @@ npm run restart:fast   # 跳过编译仅重启
 | 后端开发（路由、Storage、Durable、Sandbox） | `apps/inno-agent/AGENTS.md` |
 | 前端开发（React 组件、Store、i18n、主题、Vite） | `apps/inno-agent/web/AGENTS.md` |
 | 通用编码风格、错误处理、日志、配置规范 | `docs/guidelines/coding-standards.md` |
+| 新增通用能力 / 触及存量自研轮子替换 | `docs/guidelines/migration-roadmap.md` |
 | 编写单测 / 集成测试 / Mock 约定 | `docs/guidelines/testing.md` |
 | Git 提交、PR 规范、数据库 Migration 流程 | `docs/guidelines/pr-and-workflow.md` |
 | 完整模块架构地图与接口总览 | `docs/guidelines/architecture-map.md` |
