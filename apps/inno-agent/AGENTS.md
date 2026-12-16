@@ -4,16 +4,23 @@
 
 ## 1. 技术栈与选型约束
 
-| 类别 | 指定选型 | 约束说明 |
+> **红线：禁止重复造轮子。** 优先复用仓库已有库与下表推荐开源组件；标「按需增量」的为允许引入的推荐方案；存量待迁移项（如原生 HTTP 路由、原生 `pg` SQL、`typebox`）的替换规则见 `docs/guidelines/migration-roadmap.md`。
+
+| 类别 | 指定选型（现状 / 按需增量） | 约束说明 |
 |---|---|---|
-| 运行时 | Node.js >= 22.19.0（ESM）+ TypeScript 5.x | `strict: true`、`Node16` 模块解析 |
+| 语言与运行时 | TypeScript 5.x + Node.js >= 22.19.0（ESM） | `strict: true`、`Node16` 模块解析 |
+| 包管理 | `npm`（workspaces） | 统一使用根目录 `npm`，不混用 yarn / pnpm |
 | Agent 运行时 | `@earendil-works/pi-durable` + `pi-ai`（1.4.0） | 唯一运行时，禁止修改 SDK 内核 |
-| HTTP 服务 | 原生 `http.createServer` | 不引入 Express / Fastify / Koa 等框架 |
+| HTTP 服务 | 现状：原生 `http.createServer` | 暂维持现状，目标迁移至 `Hono`（独立专项，见 `migration-roadmap.md`） |
 | 认证 | `better-auth` + PostgreSQL | 强制启用，不引入其他认证框架 |
-| 数据库 | 原生 `pg` + ParadeDB PG17 | 不引入 Prisma / TypeORM 等 ORM |
-| 参数校验 | `typebox` | 不新引入 Zod / Joi 等重复校验库 |
+| 数据库与 ORM | 现状：PostgreSQL（ParadeDB PG17）+ 原生 `pg` | 暂维持原生 `pg`，目标迁移至 `Prisma 7.x`（独立专项，见 `migration-roadmap.md`） |
+| Schema 校验 | 现状：`typebox` | 存量保持 `typebox`，目标迁移至 `Zod`（见 `migration-roadmap.md`） |
 | 日志 | `pino` + `pino-caller`（`src/logger.ts`） | 仅输出到 `stdout`，禁止 `console.log` |
-| HTTP 客户端 / 定时 / 解析 | `undici`、`cron-parser`、`@llamaindex/liteparse`、`graphology` | 优先复用现有依赖，避免同功能重复引包 |
+| 对象存储 | AWS SDK（`@aws-sdk/client-s3` + `s3-request-presigner`） | 兼容 S3 / OSS / MinIO |
+| Redis | **按需增量**：`ioredis` | 需要缓存、限流或跨 Worker 协调时按需引入 |
+| 链路追踪 | **按需增量**：`OpenTelemetry` | 需要分布式 Trace 时按需引入 |
+| 测试与 Lint | `Vitest`；**按需增量**：`ESLint` | 单元测试与集成测试统一走 Vitest；引入 Lint 时统一采用 ESLint |
+| 其他已有工具库 | `undici`、`cron-parser`、`@llamaindex/liteparse`、`graphology` | 优先复用现有依赖，避免同功能重复引包 |
 
 ## 2. 模块与 TypeScript 约束
 
@@ -23,7 +30,7 @@
 
 ## 3. 路由与 HTTP 服务
 
-- HTTP 服务基于原生 `http.createServer`，**不引入** Express/Fastify 等框架。
+- 当前 HTTP 服务基于原生 `http.createServer`（后续专项迁至 `Hono`，详见 `docs/guidelines/migration-roadmap.md`；在专项启动前不要在普通业务 PR 中混用其他框架）。
 - 新增接口按业务域拆分到 `src/server/routes/<domain>.ts`，并通过 `src/server/route-dispatch.ts` 注册，避免继续膨胀 `src/server.ts`。
 - 会话级核心行为集中在 `src/server/durable-routes.ts`。
 - 认证与所有权校验必须在业务逻辑执行前完成，所有响应保持一致的错误结构与状态码。
