@@ -6,6 +6,15 @@ import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { isEnhancedCodeLanguage } from "./MarkdownRuntime.js";
 import { settingsStore } from "../stores/settings-store.js";
 
+const echartsSetOption = vi.hoisted(() => vi.fn());
+vi.mock("echarts", () => ({
+	init: () => ({
+		setOption: echartsSetOption,
+		resize: vi.fn(),
+		dispose: vi.fn(),
+	}),
+}));
+
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({
 		t: (_key: string, fallback?: string, vars?: Record<string, unknown>) => {
@@ -16,7 +25,10 @@ vi.mock("react-i18next", () => ({
 	}),
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	echartsSetOption.mockClear();
+});
 
 describe("MarkdownArtifact", () => {
 	it("renders the high-value response formats on one surface", async () => {
@@ -82,7 +94,8 @@ describe("MarkdownArtifact", () => {
 		expect(dialog.querySelector(".inno-markdown-fullscreen-title")?.textContent).toBe("python");
 		expect(dialog.querySelector('[data-streamdown="code-block-header"]')).toBeNull();
 		expect(dialog.querySelector('.inno-code-fullscreen [data-inno-code-body]')?.textContent).toContain("print(1)");
-		expect(dialog.querySelector('button[aria-label="运行代码"]')).not.toBeNull();
+		// The server build intentionally has no Python execution terminal.
+		expect(dialog.querySelector('button[aria-label="运行代码"]')).toBeNull();
 		fireEvent.pointerDown(dialog.querySelector<HTMLButtonElement>('button[aria-label="更多"]')!, { button: 0, pointerType: "mouse" });
 		expect(document.querySelectorAll('[role="menu"]')).toHaveLength(1);
 		expect(document.querySelector('[role="menu"]')?.textContent).not.toContain("全屏查看");
@@ -269,6 +282,46 @@ describe("MarkdownArtifact", () => {
 		});
 	});
 
+	it("sanitizes ECharts tooltip HTML and CSS before applying the option", async () => {
+		const option = {
+			tooltip: { renderMode: "html", extraCssText: "position:fixed;inset:0", formatter: "<b>{b}</b>" },
+			xAxis: { type: "category", data: ["A"] },
+			yAxis: {},
+			series: [{ type: "bar", data: [1], tooltip: { renderMode: "html", extraCssText: "color:red", formatter: "<i>{c}</i>" } }],
+		};
+		render(<MarkdownArtifact content={["```echarts", JSON.stringify(option), "```"].join("\n")} />);
+
+		await waitFor(() => expect(echartsSetOption).toHaveBeenCalled());
+		const applied = echartsSetOption.mock.calls.at(-1)?.[0] as {
+			tooltip: Record<string, unknown>;
+			series: Array<{ tooltip: Record<string, unknown> }>;
+		};
+		expect(applied.tooltip).toMatchObject({ renderMode: "richText", formatter: "{b}" });
+		expect(applied.tooltip).not.toHaveProperty("extraCssText");
+		expect(applied.series[0]?.tooltip).toMatchObject({ renderMode: "richText", formatter: "{c}" });
+		expect(applied.series[0]?.tooltip).not.toHaveProperty("extraCssText");
+	});
+
+	it.each(["https://attacker.example/a.svg", "blob:https://example.com/id", "/api/session", "data:image/svg+xml;base64,PHN2Zz4="])(
+		"rejects ECharts options containing unsafe resource URL %s",
+		async (url) => {
+			const option = { series: [{ type: "bar", data: [1], label: { formatter: url } }] };
+			const { container } = render(<MarkdownArtifact content={["```echarts", JSON.stringify(option), "```"].join("\n")} />);
+
+			await waitFor(() => expect(container.textContent).toContain("图表配置包含不安全的外部资源地址"));
+			expect(echartsSetOption).not.toHaveBeenCalled();
+		},
+	);
+
+	it("fails closed for ECharts options nested beyond the depth guard", async () => {
+		let nested: Record<string, unknown> = { value: "safe" };
+		for (let depth = 0; depth < 34; depth += 1) nested = { nested };
+		const { container } = render(<MarkdownArtifact content={["```echarts", JSON.stringify({ series: [nested] }), "```"].join("\n")} />);
+
+		await waitFor(() => expect(container.textContent).toContain("图表配置包含不安全的外部资源地址"));
+		expect(echartsSetOption).not.toHaveBeenCalled();
+	});
+
 	it("does not let the generic code renderer intercept Mermaid diagrams", () => {
 		expect(isEnhancedCodeLanguage("mermaid")).toBe(false);
 		expect(isEnhancedCodeLanguage("typescript")).toBe(true);
@@ -349,6 +402,11 @@ describe("MarkdownArtifact", () => {
 			const source = ["```plantuml", "@startuml", "Alice -> Bob: hello", "@enduml", "```"].join("\n");
 			const { container, getByRole } = render(<MarkdownArtifact content={source} />);
 
+			// Must NOT transmit diagram source to public plantuml.com before explicit consent.
+			await waitFor(() => expect(getByRole("button", { name: "发送并渲染 PlantUML" })).toBeTruthy());
+			expect(fetchMock).not.toHaveBeenCalled();
+			fireEvent.click(getByRole("button", { name: "发送并渲染 PlantUML" }));
+
 			await waitFor(() => expect(container.querySelector('[data-inno-artifact="plantuml"] .inno-markdown-svg-preview')).not.toBeNull());
 			const preview = container.querySelector<HTMLElement>('[data-inno-artifact="plantuml"] .inno-markdown-svg-preview')!;
 			const frame = container.querySelector<HTMLIFrameElement>('[data-inno-artifact="plantuml"] iframe')!;
@@ -426,6 +484,25 @@ describe("MarkdownArtifact", () => {
 		open.mockRestore();
 	});
 
+	it("resolves scoped relative links with path tooltips and an explicit open handler", async () => {
+		const onOpen = vi.fn();
+		const { getByRole } = render(
+			<MarkdownArtifact
+				content="[输入规范](references/input-schema.md)"
+				relativeLinks={{
+					resolve: (href) => href === "references/input-schema.md" ? "skills/demo/references/input-schema.md" : null,
+					onOpen,
+				}}
+			/>,
+		);
+		const link = getByRole("link", { name: "输入规范" });
+		expect(link.getAttribute("href")).toBe(`#${encodeURIComponent("skills/demo/references/input-schema.md")}`);
+		fireEvent.pointerMove(link, { clientX: 1, clientY: 1, pointerType: "mouse" });
+		await waitFor(() => expect(getByRole("tooltip").textContent).toContain("skills/demo/references/input-schema.md"));
+		fireEvent.click(link);
+		expect(onOpen).toHaveBeenCalledWith("skills/demo/references/input-schema.md", "references/input-schema.md");
+	});
+
 	it("adds rich-copy, Excel, and fullscreen actions to tables", async () => {
 		const { getByRole, queryByRole } = render(<MarkdownArtifact content={["| 项目 | 状态 |", "| --- | --- |", "| 表格 | 完成 |"].join("\n")} />);
 		const copyButton = getByRole("button", { name: "复制为富文本" });
@@ -479,5 +556,13 @@ describe("MarkdownArtifact", () => {
 		const citation = getByRole("link", { name: "引用 1：example.com" });
 		expect(citation.textContent).toBe("1");
 		expect(citation.className).toContain("rounded-full");
+	});
+
+	it("avoids external favicon fetches on hover and disables non-http(s) link targets", () => {
+		const { container, getByRole } = render(<MarkdownArtifact content={'[合法链接](https://example.com/ok) [危险](javascript:alert(1))'} />);
+		const link = getByRole("link", { name: "合法链接" });
+		fireEvent.mouseEnter(link);
+		expect(container.querySelector("img")).toBeNull();
+		expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
 	});
 });

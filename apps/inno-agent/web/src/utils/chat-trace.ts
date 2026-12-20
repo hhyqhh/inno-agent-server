@@ -757,6 +757,9 @@ export function traceTerminalState(
 	fallbackStopReason?: string,
 	fallbackReason?: string,
 ): ChatTraceTerminalState | undefined {
+	// 1. Authoritative terminal events always take precedence over intermediate
+	// system events (e.g. a trailing turn_end/agent_settled must never override
+	// an explicit done).
 	if (records?.length) {
 		for (let index = records.length - 1; index >= 0; index -= 1) {
 			const event = records[index]?.event;
@@ -764,15 +767,24 @@ export function traceTerminalState(
 			if (event.type === "done") return { status: "completed" };
 			if (event.type === "error") return { status: "error", reason: event.message };
 			if (event.type === "aborted") return { status: "aborted", reason: event.message };
-			if (event.type === "system_event") {
+		}
+	}
+
+	// 2. Persisted PI stopReason is the next authoritative source of truth.
+	const fromFallback = terminalStateFromStopReason(fallbackStopReason, fallbackReason);
+	if (fromFallback) return fromFallback;
+
+	// 3. Legacy fallback for sessions written before explicit terminal events existed.
+	if (records?.length) {
+		for (let index = records.length - 1; index >= 0; index -= 1) {
+			const event = records[index]?.event;
+			if (event?.type === "system_event") {
 				const legacyState = legacySystemTerminalState(event);
 				if (legacyState) return legacyState;
 			}
 		}
 	}
 
-	const fromFallback = terminalStateFromStopReason(fallbackStopReason, fallbackReason);
-	if (fromFallback) return fromFallback;
 	if (records?.length || fallbackStopReason) return { status: "unknown" };
 	return undefined;
 }

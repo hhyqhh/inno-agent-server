@@ -2,34 +2,6 @@ import { EventEmitter } from "./event-emitter.js";
 import { getSettings, switchBackendModel, upsertProvider, deleteProviderApi, deleteModelApi, saveChannelsSettings, saveMemorySettings, saveSmartInputSettings, saveMarkdownSettings, saveGithubSettings, saveTavilySettings, saveSandboxSettings, type MemorySettingsPatch, type SandboxSettingsPayload } from "../api/settings.js";
 import type { InnoSettings, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload } from "../types/settings.js";
 
-const UI_SCALE_STORAGE_KEY = "inno-ui-scale";
-
-export function applyUiScale(scale: UiScale | undefined): void {
-	const resolved: UiScale = scale === "compact" ? "compact" : "comfortable";
-	if (typeof document !== "undefined") {
-		document.documentElement.dataset.uiScale = resolved;
-	}
-	try {
-		if (typeof localStorage !== "undefined") {
-			localStorage.setItem(UI_SCALE_STORAGE_KEY, resolved);
-		}
-	} catch {
-		// Ignore storage failures (e.g. private browsing / restricted env).
-	}
-}
-
-// Fast-path hydration before /api/settings resolves so there is no font-size flash.
-try {
-	if (typeof document !== "undefined" && typeof localStorage !== "undefined") {
-		const cached = localStorage.getItem(UI_SCALE_STORAGE_KEY);
-		if (cached === "comfortable" || cached === "compact") {
-			document.documentElement.dataset.uiScale = cached;
-		}
-	}
-} catch {
-	// Ignore storage read failures.
-}
-
 interface SettingsStoreEvents {
 	change: void;
 }
@@ -38,7 +10,6 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 	settings: InnoSettings | null = null;
 	isLoading = false;
 	isSavingModel = false;
-	isSavingThinkingLevel = false;
 	isSavingProvider = false;
 	isSavingChannels = false;
 	isSavingMemory = false;
@@ -73,36 +44,19 @@ class SettingsStoreImpl extends EventEmitter<SettingsStoreEvents> {
 				setTimeout(() => reject(new Error("Switch model timed out")), 10_000),
 			);
 			const next = await Promise.race([switchBackendModel(provider, model), timeout]);
-			// Wait for the fresh settings snapshot before committing defaultModel so
-			// defaultModel and activeThinkingLevel update atomically in one render
-			// (otherwise the slider sees the new model paired with the old level and
-			// snaps to index 0 before sliding back).
-			await this.load();
-			if (!this.settings && next) {
-				this.emit("change", undefined);
+			if (this.settings) {
+				this.settings = {
+					...this.settings,
+					defaultProvider: next.defaultProvider,
+					defaultModel: next.defaultModel,
+				};
 			}
+			await this.load();
 		} catch (err) {
 			this.error = err instanceof Error ? err.message : "Failed to switch model";
 			this.emit("change", undefined);
 		} finally {
 			this.isSavingModel = false;
-			this.emit("change", undefined);
-		}
-	}
-
-	/** Set the thinking level a model's conversation turns use; null clears it back to the model's default. */
-	async setThinkingLevel(provider: string, model: string, level: InnoThinkingLevel | null): Promise<void> {
-		this.isSavingThinkingLevel = true;
-		this.error = null;
-		this.emit("change", undefined);
-		try {
-			await setModelThinkingLevel(provider, model, level);
-			await this.load();
-		} catch (err) {
-			this.error = err instanceof Error ? err.message : "Failed to set thinking level";
-			this.emit("change", undefined);
-		} finally {
-			this.isSavingThinkingLevel = false;
 			this.emit("change", undefined);
 		}
 	}

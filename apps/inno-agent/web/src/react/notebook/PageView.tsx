@@ -4,7 +4,6 @@ import type { WikiPageFrontmatter, WikiPageType } from "../../types/wiki.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { normalizeMarkdownMath } from "../../utils/markdown-math.js";
 import { useStoreSnapshot } from "../hooks.js";
-import "@earendil-works/pi-web-ui";
 import {
 	Spinner,
 	Button,

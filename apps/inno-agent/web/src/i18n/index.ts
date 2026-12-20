@@ -2,8 +2,6 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import zhCN from "./locales/zh-CN.json";
 import en from "./locales/en.json";
-import type { FileApplications } from "../../../src/shared/desktop-files.js";
-import type { SearchResult } from "../../../src/shared/search.js";
 
 const STORAGE_KEY = "inno.locale";
 type SupportedLocale = "zh-CN" | "en";
@@ -15,12 +13,21 @@ function getInitialLocale(): SupportedLocale {
 	return "zh-CN";
 }
 
+function syncDocumentLang(lng: SupportedLocale): void {
+	if (typeof document !== "undefined") {
+		document.documentElement.lang = lng;
+	}
+}
+
+const initialLocale = getInitialLocale();
+syncDocumentLang(initialLocale);
+
 void i18n.use(initReactI18next).init({
 	resources: {
 		"zh-CN": { translation: zhCN },
 		en: { translation: en },
 	},
-	lng: getInitialLocale(),
+	lng: initialLocale,
 	fallbackLng: "zh-CN",
 	interpolation: { escapeValue: false },
 	returnNull: false,
@@ -28,6 +35,7 @@ void i18n.use(initReactI18next).init({
 
 export function setLocale(lng: "zh-CN" | "en"): void {
 	void i18n.changeLanguage(lng);
+	syncDocumentLang(lng);
 	if (typeof window !== "undefined") {
 		window.localStorage.setItem(STORAGE_KEY, lng);
 	}

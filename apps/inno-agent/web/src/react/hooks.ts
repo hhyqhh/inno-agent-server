@@ -66,6 +66,16 @@ function flushPendingResizeCallbacks(): void {
 	for (const cb of batch) cb();
 }
 
+/** True while a splitter drag or native window resize is actively running. */
+export function isLiveLayoutResizing(): boolean {
+	if (typeof document === "undefined") return false;
+	const { body } = document;
+	return body.classList.contains("inno-ui-resizing-columns")
+		|| body.classList.contains("workspace-resizing")
+		|| body.hasAttribute("data-window-resizing")
+		|| body.hasAttribute("data-window-layout-resizing");
+}
+
 function getSharedResizeObserver(): ResizeObserver | null {
 	if (typeof ResizeObserver === "undefined") return null;
 	if (!sharedResizeObserver) {

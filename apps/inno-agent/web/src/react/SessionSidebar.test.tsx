@@ -15,8 +15,8 @@ import { SIDEBAR_PREVIEW_CLOSE_DELAY } from "./use-sidebar-preview.js";
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh-CN" } }) }));
 vi.mock("../i18n/index.js", () => ({ setLocale: vi.fn() }));
 vi.mock("./WorkspaceBrowser.js", () => ({
-	WorkspaceBrowser: ({ onPreviewFile, variant }: { onPreviewFile: (width: number) => void; variant: string }) => (
-		<article aria-label="Sidebar files" data-variant={variant}>
+	WorkspaceBrowser: ({ onPreviewFile }: { onPreviewFile: (width: number) => void }) => (
+		<article aria-label="Sidebar files">
 			<button onClick={() => onPreviewFile(560)}>Open file</button>
 		</article>
 	),
@@ -33,7 +33,7 @@ function Layout({ onPreviewFile = vi.fn(), onResizingChange, previewOpenDelay = 
 	const collapsed = useStoreSnapshot(appStore, () => appStore.sidebarCollapsed);
 	return (
 		<InnoDndProvider>
-			<SessionSidebar onResizingChange={onResizingChange} collapsed={collapsed} isDesktopWindow onOpenSearch={vi.fn()} onPreviewFile={onPreviewFile} previewOpenDelay={previewOpenDelay} chatContent={<div>Chat</div>} />
+			<SessionSidebar onResizingChange={onResizingChange} collapsed={collapsed} isDesktopWindow onPreviewFile={onPreviewFile} previewOpenDelay={previewOpenDelay} chatContent={<div>Chat</div>} />
 		</InnoDndProvider>
 	);
 }
@@ -76,7 +76,7 @@ describe("Desktop sidebar message/file navigation", () => {
 		expect(panel.querySelector(".sidebar-scroll.inno-scroll-bottom-fade")).toBeTruthy();
 		const messages = screen.getByRole("radio", { name: "nav.chat" });
 		fireEvent.click(screen.getByRole("radio", { name: "nav.files" }));
-		expect((await screen.findByRole("article", { name: "Sidebar files" })).getAttribute("data-variant")).toBe("sidebar");
+		expect(await screen.findByRole("article", { name: "Sidebar files" })).toBeTruthy();
 		expect(panel.getAttribute("aria-label")).toBe("nav.files");
 		expect(panel.classList.contains("is-pinned")).toBe(true);
 		fireEvent.pointerEnter(messages);
@@ -560,9 +560,18 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 			makeSession("aborted", "Aborted", date),
 		];
 		sessionsStore.currentSessionId = "current";
-		const queue = vi.spyOn(chatApi, "getChatQueue").mockResolvedValue({
-			active: [],
-			completed: [{ sessionId: "finished", turnId: "finished-turn" }, { sessionId: "current", turnId: "current-turn" }],
+		const status = vi.spyOn(chatApi, "getChatStatus").mockImplementation(async (sessionId) => {
+			if (sessionId !== "finished" && sessionId !== "current") return { found: false };
+			return {
+				found: true,
+				stream: {
+					sessionId,
+					turnId: `${sessionId}-turn`,
+					status: "completed",
+					createdAt: date,
+					inputSnapshot: { prompt: "", submittedAt: date, images: [] },
+				},
+			} as never;
 		});
 		try {
 			render(<Layout />);
@@ -578,9 +587,9 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 			await act(() => chatStore.refreshQueue());
 			expect(screen.queryByText("sidebar.statusCompleted")).toBeNull();
 		} finally {
-			queue.mockResolvedValue({ active: [] });
+			status.mockResolvedValue({ found: false });
 			await act(() => chatStore.refreshQueue());
-			queue.mockRestore();
+			status.mockRestore();
 		}
 	});
 

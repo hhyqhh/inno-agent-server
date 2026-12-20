@@ -34,7 +34,17 @@ describe("Dialog", () => {
   render(<Dialog label="Modal" onClose={onClose}><button>Inside</button></Dialog>);
   fireEvent.click(screen.getByRole("button", { name: "Inside" }));
   expect(onClose).not.toHaveBeenCalled();
+  fireEvent.pointerDown(screen.getByRole("dialog"));
   fireEvent.click(screen.getByRole("dialog"));
+  expect(onClose).toHaveBeenCalledOnce();
+ });
+ it("does not dismiss when a pointer drag starts inside and ends on the backdrop", () => {
+  const onClose = vi.fn();
+  render(<Dialog label="Modal" onClose={onClose}><button>Inside</button></Dialog>);
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Inside" }));
+  fireEvent.click(screen.getByRole("dialog"), { detail: 1 });
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("dialog"), { detail: 0 });
   expect(onClose).toHaveBeenCalledOnce();
  });
 });

@@ -94,8 +94,6 @@ Provider 目录由部署方在 `config.json` 中统一种子，账号只能在 S
 
 ## 配置
 
-模型的可选推理强度设置及接口兼容说明见[推理强度配置](docs/reasoning-effort.md)。
-
 `runtime/config/config.json`(模板:[`config.example.json`](./config.example.json)):
 
 ```json
@@ -213,10 +211,6 @@ npm run server
 ## 许可证
 
 [MIT](./LICENSE)。本项目依赖 Pi SDK(`@earendil-works/pi-*`,作者 Mario Zechner),同为 MIT 许可,经 npm 引入。
-
-### 第三方许可
-
-预览侧 WYSIWYG 文档编辑器包含一个 **AGPL-3.0** 组件:[PPTist](https://github.com/pipipi-pikachu/PPTist)(pptx 编辑,经 `scripts/prepare-pptist.sh` 暂存 vendored 构建)。因此分发版 Web UI 对该组件承担 AGPL 义务;其源码与我们的修改在本仓库可得(钉住的 upstream commit 加 `scripts/patches/pptist-embed.patch`)。xlsx 编辑器 [IronCalc](https://github.com/ironcalc/IronCalc)（`@ironcalc/wasm-xlsx`）为 **MIT OR Apache-2.0** 双许可，docx 编辑器 [EigenPal DOCX Editor](https://www.docx-editor.dev/)（`@docx-editor.dev/*`）为 **Apache-2.0**。
 
 ## 引用
 

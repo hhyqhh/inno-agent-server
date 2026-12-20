@@ -431,7 +431,8 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 	/**
 	 * Create a session bound to a specific workspace (or new workspace), then open it.
 	 */
-	async createSessionWith(input: CreateSessionInput = {}): Promise<void> {
+	async createSessionWith(input: CreateSessionInput = {}): Promise<string | null> {
+		const requestId = ++this._openRequestId;
 		const createInput = input.runtime === undefined && (this.durableEnabled || this.durableRequired)
 			? { ...input, runtime: "durable" as const }
 			: input;

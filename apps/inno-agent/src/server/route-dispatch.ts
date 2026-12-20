@@ -48,13 +48,3 @@ export function createRouteDispatcher(handlers: RouteHandlers) {
 	};
 	return { registry, dispatch };
 }
-
-/** Data routes stay usable while extension/MCP startup runs in the background. */
-export function requiresAgent(method: string, url: string): boolean {
-	const path = url.split("?", 1)[0];
-	if (method === "GET") return path === "/api/commands";
-	if (method !== "POST") return false;
-	return ["/api/chat", "/api/chat/stream", "/api/sessions", "/api/btw/ask", "/api/btw/ask/stream", "/api/btw/bring-back", "/api/bridge/messages"].includes(path)
-		|| /^\/api\/sessions\/[^/]+\/(activate|branch-before-message|generate-topic)$/.test(path)
-		|| /^\/api\/jobs\/[^/]+\/run(?:\/stream)?$/.test(path);
-}

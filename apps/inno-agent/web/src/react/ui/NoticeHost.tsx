@@ -420,6 +420,7 @@ function NoticeCard({ item }: { item: NoticeItem }) {
 									{item.secondaryAction ? (
 										<Button
 											size="xs"
+											shape="pill"
 											variant={item.secondaryAction.variant ?? "ghost"}
 											disabled={item.secondaryAction.disabled}
 											onClick={() => {
@@ -433,6 +434,7 @@ function NoticeCard({ item }: { item: NoticeItem }) {
 									{item.action ? (
 										<Button
 											size="xs"
+											shape="pill"
 											variant={item.action.variant ?? "primary"}
 											disabled={item.action.disabled}
 											onClick={() => {
@@ -453,6 +455,7 @@ function NoticeCard({ item }: { item: NoticeItem }) {
 							{item.action ? (
 								<Button
 									size="compact"
+									shape="pill"
 									variant={item.action.variant ?? "secondary"}
 									disabled={item.action.disabled}
 									onClick={() => {
@@ -505,13 +508,21 @@ function isVisibleRegion(el: HTMLElement | null): el is HTMLElement {
 }
 
 function resolveScopeAnchorElement(scope: NoticeScope): HTMLElement | null {
-	if (typeof document === "undefined" || scope === "window") return null;
+	if (typeof document === "undefined") return null;
+	const findSettingsDialog = () => {
+		const el = document.querySelector<HTMLElement>(".inno-settings-dialog");
+		return isVisibleRegion(el) ? el : null;
+	};
 	const findWorkspace = () => {
 		const el = document.querySelector<HTMLElement>('#workspace-preview[data-state="open"]');
 		return isVisibleRegion(el) ? el : null;
 	};
 	const findChat = () => {
 		const el = document.querySelector<HTMLElement>(".inno-desktop-chat-content, .inno-chat-shell");
+		return isVisibleRegion(el) ? el : null;
+	};
+	const findNotebook = () => {
+		const el = document.querySelector<HTMLElement>(".inno-desktop-notebook-content");
 		return isVisibleRegion(el) ? el : null;
 	};
 	const findBtw = () => {
@@ -526,7 +537,11 @@ function resolveScopeAnchorElement(scope: NoticeScope): HTMLElement | null {
 	if (scope === "workspace") return findWorkspace() ?? findChat();
 	if (scope === "btw") return findBtw() ?? findWorkspace() ?? findChat();
 	if (scope === "chat") return findChat();
-	return findFeaturePanel() ?? findChat() ?? findWorkspace();
+	// Center notices over the settings modal instead of the obscured workbench.
+	if (findSettingsDialog()) return null;
+	// Keep global notices within the active main content pane. Notebook is a
+	// Server-only surface, so retain it alongside the source feature/chat order.
+	return findFeaturePanel() ?? findChat() ?? findNotebook() ?? findWorkspace();
 }
 
 function measureScopeAnchor(scope: NoticeScope): AnchorBox | null {
@@ -571,34 +586,69 @@ function measureScopeAnchor(scope: NoticeScope): AnchorBox | null {
 
 function NoticeScopeHost({ scope, scopeItems }: { scope: NoticeScope; scopeItems: NoticeItem[] }) {
 	const { t } = useTranslation();
-	const [, setVersion] = useState(0);
+	const [anchorStyle, setAnchorStyle] = useState<AnchorBox | null>(null);
 
 	useEffect(() => {
-		const listener = () => setVersion((v) => v + 1);
-		listeners.add(listener);
+		if (typeof document === "undefined" || typeof window === "undefined") {
+			setAnchorStyle(null);
+			return;
+		}
+		let rafId: number | null = null;
+		const measure = () => {
+			rafId = null;
+			const next = measureScopeAnchor(scope);
+			setAnchorStyle((prev) => (
+				prev === next || (
+					prev !== null && next !== null
+					&& prev.left === next.left
+					&& prev.top === next.top
+					&& prev.maxWidth === next.maxWidth
+				)
+					? prev
+					: next
+			));
+		};
+		const scheduleMeasure = () => {
+			if (typeof window.requestAnimationFrame !== "function") {
+				measure();
+				return;
+			}
+			if (rafId !== null) return;
+			rafId = window.requestAnimationFrame(measure);
+		};
+		measure();
+		// Re-measure on the next frame in case the triggering action also switched
+		// tabs or mounted a toolbar (e.g. "存为笔记" opening a preview file bar).
+		scheduleMeasure();
+		const anchorEl = resolveScopeAnchorElement(scope);
+		const observer = typeof ResizeObserver !== "undefined" && anchorEl ? new ResizeObserver(scheduleMeasure) : null;
+		if (observer && anchorEl) observer.observe(anchorEl);
+		window.addEventListener("resize", scheduleMeasure);
 		return () => {
-			listeners.delete(listener);
+			if (rafId !== null && typeof window.cancelAnimationFrame === "function") {
+				window.cancelAnimationFrame(rafId);
+			}
+			observer?.disconnect();
+			window.removeEventListener("resize", scheduleMeasure);
 		};
-	}, []);
+	}, [scope, scopeItems.length]);
 
-	useEffect(() => {
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape") return;
-			const target = items.find((item) => item.dismissible && !item.leaving);
-			if (!target) return;
-			dismissNotice(target.uid);
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, []);
+	const visible = expandOverflow ? scopeItems : scopeItems.slice(0, MAX_VISIBLE);
+	const hiddenCount = scopeItems.length - visible.length;
 
-	if (items.length === 0 || typeof document === "undefined") return null;
-
-	const visible = expandOverflow ? items : items.slice(0, MAX_VISIBLE);
-	const hiddenCount = items.length - visible.length;
-
-	return createPortal(
-		<div className="inno-notice-host" aria-live="polite">
+	return (
+		<div
+			className="inno-notice-host"
+			data-notice-scope={scope}
+			aria-live="polite"
+			style={anchorStyle ? {
+				left: `${anchorStyle.left}px`,
+				right: "auto",
+				marginInline: 0,
+				top: `${anchorStyle.top}px`,
+				width: `${anchorStyle.maxWidth}px`,
+			} : undefined}
+		>
 			{visible.map((item) => (
 				<NoticeCard key={item.uid} item={item} />
 			))}

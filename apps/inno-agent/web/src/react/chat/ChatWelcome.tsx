@@ -1,13 +1,11 @@
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { BookOpen, Check, ClipboardList, FlaskConical, GraduationCap, Lightbulb, Monitor, Presentation, RefreshCw, Search, Shapes, Sparkles, TrendingUp, X } from "lucide-react";
-import type { PresetMeta } from "../../types/presets.js";
-import { matchesQuery } from "../../utils/category-grouping.js";
-import { Spinner } from "../ui/Spinner.js";
 
 interface ChatWelcomeProps {
+	welcomeLayoutRef?: RefObject<HTMLDivElement | null>;
 	questionHint: ReactNode;
 	busyBlocker: ReactNode;
+	smartToast?: ReactNode;
 	composer: ReactNode;
 	shortcuts?: ReactNode;
 	wsError: string;
@@ -16,8 +14,10 @@ interface ChatWelcomeProps {
 }
 
 export function ChatWelcome({
+	welcomeLayoutRef,
 	questionHint,
 	busyBlocker,
+	smartToast,
 	composer,
 	shortcuts,
 	wsError,
@@ -26,13 +26,15 @@ export function ChatWelcome({
 	const { t } = useTranslation();
 	return (
 		<section className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--inno-chat-bg)]">
+			<div className="inno-chat-top-drag-region" aria-hidden="true" />
 			{topOverlay}
+			{smartToast}
 			<div className="inno-chat-welcome-viewport relative z-[1] flex min-h-0 flex-1 justify-center overflow-hidden px-4">
-				<div className="inno-chat-welcome-layout w-full max-w-[760px]">
+				<div ref={welcomeLayoutRef} className="inno-chat-welcome-layout w-full max-w-[760px]">
 					<div className="inno-chat-welcome-stage">
 						<div className="inno-chat-welcome-heading">
 							<div className="inno-chat-welcome-brand mb-4 flex h-12 w-12 select-none items-center justify-center rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] text-base font-semibold text-[var(--inno-text)] shadow-sm">IA</div>
-							<h1 className="text-[28px] font-medium tracking-wide text-[var(--inno-text)]">{t("welcome.greeting")}</h1>
+							<h1 className="font-medium tracking-wide text-[var(--inno-text)]">{t("welcome.greeting")}</h1>
 
 							{questionHint}
 							{busyBlocker}

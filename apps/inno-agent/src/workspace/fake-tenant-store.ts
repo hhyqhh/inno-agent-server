@@ -4,6 +4,7 @@ import { WorkspaceStoreError } from "./workspace-store.js";
 /** In-memory TenantStore: the exact workspace_files surface the stores use. */
 export class FakeTenantStore {
 	readonly rows = new Map<string, WorkspaceFileRow>();
+	private readonly sessionWorkspaces = new Map<string, string>();
 
 	/** Unit tests exercise the authenticated path; every resource reads as owned. */
 	async ownsResource(_context: TenantContext, _kind: string, _resourceId: string): Promise<boolean> { return true; }
@@ -12,6 +13,22 @@ export class FakeTenantStore {
 
 	private key(context: TenantContext, workspaceId: string, relPath: string): string {
 		return `${context.tenantId}/${workspaceId}/${relPath}`;
+	}
+
+	async setSessionWorkspace(context: TenantContext, sessionId: string, workspaceId: string): Promise<void> {
+		this.sessionWorkspaces.set(`${context.tenantId}/${sessionId}`, workspaceId);
+	}
+
+	async getSessionWorkspace(context: TenantContext, sessionId: string): Promise<string | null> {
+		return this.sessionWorkspaces.get(`${context.tenantId}/${sessionId}`) ?? null;
+	}
+
+	async listWorkspaceSessionIds(context: TenantContext, workspaceId: string): Promise<string[]> {
+		const prefix = `${context.tenantId}/`;
+		return [...this.sessionWorkspaces.entries()]
+			.filter(([key, boundWorkspaceId]) => key.startsWith(prefix) && boundWorkspaceId === workspaceId)
+			.map(([key]) => key.slice(prefix.length))
+			.sort();
 	}
 
 	async getWorkspaceFile(context: TenantContext, workspaceId: string, relPath: string): Promise<WorkspaceFileRow | null> {

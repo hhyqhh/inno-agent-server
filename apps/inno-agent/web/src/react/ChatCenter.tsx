@@ -8,11 +8,11 @@ import {
 	type ChangeEvent,
 	type ClipboardEvent,
 	type KeyboardEvent,
-	type ReactNode,
+	type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { MessageCircleQuestion } from "lucide-react";
-import type { InnoModelInfo, InnoThinkingLevel } from "../types/settings.js";
+import type { InnoModelInfo } from "../types/settings.js";
 import { chatStore } from "../stores/chat-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { btwStore } from "../stores/btw-store.js";
@@ -29,23 +29,17 @@ import {
 	type WorkspaceSwitchPreview,
 	type WorkspaceSwitchResult,
 } from "../api/workspaces.js";
-import { ApiError } from "../api/client.js";
-import type { PresetMeta } from "../types/presets.js";
 import { uploadWorkspaceFileWithProgress } from "../api/workspace.js";
 import type { AttachmentRef, ChatMessage } from "../types/chat.js";
 import type { OfficeDeliverable } from "../utils/office-deliverables.js";
+import { getFriendlySkillDescription, getFriendlySkillName } from "../i18n/skill-descriptions.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { ChatComposer } from "./chat/ChatComposer.js";
 import { ContextUsage } from "./chat/ContextUsage.js";
 import { ChatConversation } from "./chat/ChatConversation.js";
-import { observeConversationLayout } from "./chat/conversation-layout.js";
 import { ScheduledRunBanner } from "./chat/ScheduledRunBanner.js";
-import { BusyBlocker, QuestionHint, QueuePanel } from "./chat/ChatStatusBanners.js";
+import { BusyBlocker, QuestionHint } from "./chat/ChatStatusBanners.js";
 import { ChatUploadChips } from "./chat/ChatUploadChips.js";
-import { HomeShortcuts } from "./home/HomeShortcuts.js";
-import { WorkspaceConfigurationDialog } from "./home/WorkspaceConfigurationDialog.js";
-import { homeShortcutsStore } from "../stores/home-shortcuts-store.js";
-import type { WorkspaceMeta } from "../api/workspaces.js";
 import { ChatWelcome } from "./chat/ChatWelcome.js";
 import { SlashCommandPalette } from "./chat/SlashCommandPalette.js";
 import { ComposerActionMenu } from "./chat/ComposerActionMenu.js";
@@ -69,7 +63,6 @@ import {
 import type { SlashCommandItem } from "./chat/slash-command.js";
 import { WorkspaceSwitchConfirm } from "./chat/WorkspaceSwitchConfirm.js";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher.js";
-import { promptConfirm, pushNotice, Tooltip } from "./ui/index.js";
 import { BtwPanel } from "./BtwPanel.js";
 import type { WorkspaceChoice } from "./WorkspaceSwitcher.js";
 import { DEFAULT_UPLOAD_MAX_BYTES, DEFAULT_UPLOAD_MAX_LABEL, getOversizedFiles } from "../utils/upload-limits.js";
@@ -95,7 +88,8 @@ import { SmartInputOverlay, type SmartPanelState } from "./chat/smart-input/Smar
 import { skillMessageFromContent } from "./chat/skill-message-collapse.js";
 import { parseAgentCommandMessage } from "./chat/agent-command-message.js";
 
-type WsMode = "temp" | "existing";
+
+type WsMode = "temp" | "new" | "existing";
 
 // Remember the user's last workspace choice for a new chat so the bottom
 // "新建对话" button doesn't always reset to temp.
@@ -103,19 +97,16 @@ const LAST_WS_MODE_KEY = "inno.lastWorkspaceMode";
 const LAST_WS_ID_KEY = "inno.lastWorkspaceId";
 
 interface ChatCenterProps {
+	onOpenPresetPanels: () => void | Promise<void>;
 	onPreviewFile: (minimumWidth: number) => void | Promise<void>;
-	searchTarget?: ConversationSearchTarget | null;
-	onSearchTargetHandled?: (target: ConversationSearchTarget) => void;
-	/** Electron chat title row is portaled into the app-level window chrome. */
+	/** Conversation title row portaled into the app-level workbench chrome. */
 	desktopHeaderHost?: HTMLDivElement | null;
-	/** Terminal toggle placed beside the chat's "随便问问" control. */
-	terminalControl?: ReactNode;
 }
 
 function readLastWsMode(): WsMode {
 	if (typeof window === "undefined") return "temp";
 	const value = window.localStorage.getItem(LAST_WS_MODE_KEY);
-	return value === "existing" ? value : "temp";
+	return value === "new" || value === "existing" ? value : "temp";
 }
 
 function readLastWsId(): string {
@@ -131,6 +122,9 @@ function rememberWsChoice(mode: WsMode, existingId: string): void {
 
 const SMART_FILE_PREVIEW_WIDTH = 560;
 const SMART_HOVER_OPEN_MS = 250;
+// Keep the copy/time action row below the last message above the composer mask.
+const CONVERSATION_ACTION_ROW_RESERVE = 60;
+
 function pendingUploadsFromRefs(refs: AttachmentRef[]): PendingUpload[] {
 	const seen = new Set<string>();
 	return refs.flatMap((file) => {
@@ -144,11 +138,10 @@ function pendingUploadsFromRefs(refs: AttachmentRef[]): PendingUpload[] {
 
 const NO_SLASH_COMMANDS: SlashCommandItem[] = [];
 
-export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProps) {
-	const { t } = useTranslation();
+export function ChatCenter({ onPreviewFile, desktopHeaderHost }: ChatCenterProps) {
+	const { t, i18n } = useTranslation();
 	const inputRef = useRef<HTMLTextAreaElement | null>(null);
-	const attachTriggerRef = useRef<HTMLButtonElement | null>(null);
-	const savedSelectionRef = useRef<{ start: number; end: number } | null>(null);
+	const welcomeLayoutRef = useRef<HTMLDivElement | null>(null);
 	const resizeFrameRef = useRef<number | null>(null);
 	const draftRef = useRef("");
 	const editTargetRef = useRef<{ sessionId: string; entryId: string } | null>(null);
@@ -157,18 +150,24 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 	const imageInputRef = useRef<HTMLInputElement | null>(null);
 	const scrollRef = useRef<HTMLDivElement | null>(null);
 	const shouldStickToBottomRef = useRef(true);
+	const userScrollGestureRef = useRef(false);
 	const [showLatestButton, setShowLatestButton] = useState(false);
 	const pasteBlockIdRef = useRef(0);
 	const [uploads, setUploads] = useState<PendingUpload[]>([]);
 	const [isUploading, setIsUploading] = useState(false);
-	const isUploadingRef = useRef(false);
-	isUploadingRef.current = isUploading;
 	const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+	const attachTriggerRef = useRef<HTMLButtonElement | null>(null);
+	const savedComposerSelectionRef = useRef<{ start: number; end: number } | null>(null);
+	const [inlineTrigger, setInlineTrigger] = useState<InlineComposerTrigger | null>(null);
+	const [inlineDismissedKey, setInlineDismissedKey] = useState<string | null>(null);
+	const [actionMenuActiveIndex, setActionMenuActiveIndex] = useState(0);
+	const [smartToast, setSmartToast] = useState<{ message: string; error?: boolean } | null>(null);
 	const [smartHasSlots, setSmartHasSlots] = useState(false);
 	const [smartPanel, setSmartPanel] = useState<SmartPanelState | null>(null);
 	const smartPanelRef = useRef<SmartPanelState | null>(null);
 	const [smartPanelRefresh, setSmartPanelRefresh] = useState(0);
 	const smartBoundFileCountRef = useRef(0);
+	const smartToastTimer = useRef<number | null>(null);
 	const smartHoverTimer = useRef<number | null>(null);
 	const smartHoverCloseTimer = useRef<number | null>(null);
 	const mirrorRef = useRef<HTMLDivElement | null>(null);
@@ -187,15 +186,12 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 	const slashCommands = NO_SLASH_COMMANDS;
 	const [slashActiveIndex, setSlashActiveIndex] = useState(0);
 	const [slashDismissedFor, setSlashDismissedFor] = useState<string | null>(null);
-	const [inlineTrigger, setInlineTrigger] = useState<InlineComposerTrigger | null>(null);
-	const [inlineDismissedKey, setInlineDismissedKey] = useState<string | null>(null);
-	const [actionMenuActiveIndex, setActionMenuActiveIndex] = useState(0);
 
 
 	// New-chat workspace selection is draft state until the first message creates
 	// a session. The active session path is bound in handleWorkspaceChange.
 	const [wsMode, setWsMode] = useState<WsMode>(() => readLastWsMode());
-	const [configurationWorkspace, setConfigurationWorkspace] = useState<WorkspaceMeta | "new" | null>(null);
+	const [wsName, setWsName] = useState("");
 	const [wsExistingId, setWsExistingId] = useState(() => readLastWsId());
 	const [wsError, setWsError] = useState("");
 	const [isSwitchingWorkspace, setIsSwitchingWorkspace] = useState(false);
@@ -223,8 +219,6 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 			defaultProvider: settings?.defaultProvider ?? "",
 			defaultModel: settings?.defaultModel ?? "",
 			isSavingModel: settingsStore.isSavingModel,
-			isSavingThinkingLevel: settingsStore.isSavingThinkingLevel,
-			activeThinkingLevel: settings?.activeThinkingLevel,
 		};
 	});
 	const activeProvider = openSession.provider ?? modelState.defaultProvider;
@@ -244,17 +238,15 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 	const chat = useStoreSnapshot(chatStore, () => ({
 		messages: chatStore.messages,
 		isSending: chatStore.isSending,
-		isLoadingHistory: chatStore.isLoadingHistory || chatStore.isRestoringQuestionTurn,
-		isRestoringQuestionTurn: chatStore.isRestoringQuestionTurn,
+		isLoadingHistory: chatStore.isLoadingHistory,
 		jobStreaming: chatStore.jobStreaming,
 		jobStreamInCurrentSession: chatStore.jobStreamInCurrentSession,
 		canReconnect: chatStore.canReconnect,
+		activeTools: chatStore.activeTools,
+		completedTools: chatStore.completedTools,
 		lastUserPrompt: chatStore.lastUserPrompt,
-		pendingQuestion: chatStore.isRestoringQuestionTurn ? null : chatStore.pendingQuestion,
+		pendingQuestion: chatStore.pendingQuestion,
 		pendingPermission: chatStore.pendingPermission,
-		queueBlocker: chatStore.queueBlocker,
-		blockerResolved: chatStore.blockerResolved,
-		chatQueue: chatStore.chatQueue,
 	}));
 	const sessions = useStoreSnapshot(sessionsStore, () => ({
 		currentSessionId: sessionsStore.currentSessionId,
@@ -270,7 +262,6 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 	}));
 	const skillsState = useStoreSnapshot(skillsStore, () => ({
 		skills: skillsStore.skills,
-		displayCopies: skillsStore.displayCopies,
 		hasLoaded: skillsStore.hasLoaded,
 	}));
 	// Active workspace for the current session — drives upload target + button
@@ -283,9 +274,6 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 	const workspaceTreeError = useStoreSnapshot(workspaceStore, () => workspaceStore.error);
 	const workspaceFiles = useMemo(() => workspaceTree ? flattenWorkspaceFiles(workspaceTree) : [], [workspaceTree]);
 	const isWelcome = sessions.isWelcome;
-	useEffect(() => {
-		if (isWelcome) void chatStore.refreshQueue();
-	}, [isWelcome]);
 	useLayoutEffect(() => {
 		if (!desktopHeaderHost) return;
 		if (isWelcome) {
@@ -297,7 +285,7 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 			delete desktopHeaderHost.dataset.activeConversation;
 		};
 	}, [desktopHeaderHost, isWelcome]);
-	const hasConversationStatus = Boolean(chat.pendingQuestion || chat.pendingPermission || sessions.busyBlocker || chat.queueBlocker || chat.chatQueue.length > 1);
+	const hasConversationStatus = Boolean(chat.pendingQuestion || chat.pendingPermission || sessions.busyBlocker);
 	const btwPanelOpen = useStoreSnapshot(btwStore, () => btwStore.isVisible);
 	// Sidebar/workspace layout shifts move the composer by translation without
 	// resizing it, so neither window resize
@@ -319,7 +307,6 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 
 	const closeModelPicker = useCallback(() => setModelPickerOpen(false), []);
 	const toggleModelPicker = useCallback(() => setModelPickerOpen((open) => !open), []);
-	// The panel stays open after a pick so the thinking level can follow; an outside click closes it.
 	const handleModelSelect = useCallback((model: InnoModelInfo) => {
 		setModelPickerOpen(false);
 		if (model.provider === activeProvider && model.id === activeModelId) return;
@@ -337,11 +324,9 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 	const handleWorkspaceChange = useCallback(async (choice: WorkspaceChoice) => {
 		setWsError("");
 		if (isWelcome) {
-			// A manual choice supersedes the sidebar selection, so the same
-			// workspace can be selected from the sidebar again later.
-			if (choice.kind !== "new") sessionsStore.setPreselectedWorkspace();
 			if (choice.kind === "temp") {
 				setWsMode("temp");
+				setWsName("");
 				setWsExistingId("");
 				// The welcome-page choice is draft state, but the workspace panel
 				// should still preview the same workspace before a session exists.
@@ -352,8 +337,11 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 			} else if (choice.kind === "workspace") {
 				setWsMode("existing");
 				setWsExistingId(choice.workspaceId);
+				setWsName("");
 			} else {
-				setConfigurationWorkspace("new");
+				setWsMode("new");
+				setWsName(choice.name);
+				setWsExistingId("");
 			}
 			return;
 		}
@@ -496,9 +484,10 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 	}, [wsMode, wsExistingId, workspaces.list.length, selectableWorkspaces]);
 
 	useEffect(() => {
-		if (sessions.preselectedWorkspaceId === undefined) return;
-		setWsMode(sessions.preselectedWorkspaceId === null ? "temp" : "existing");
-		setWsExistingId(sessions.preselectedWorkspaceId ?? "");
+		if (sessions.preselectedWorkspaceId) {
+			setWsMode("existing");
+			setWsExistingId(sessions.preselectedWorkspaceId);
+		}
 	}, [sessions.preselectedWorkspaceId]);
 
 	useEffect(() => {
@@ -512,248 +501,112 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 		}
 	}, [isWelcome, wsMode, wsExistingId, sessions.preselectedWorkspaceId]);
 
-	const stickToBottomFrameRef = useRef<number | null>(null);
-	const disclosureAnchorRef = useRef<{ element: Element; minTopOffset: number } | null>(null);
-	const disclosureAnchorTimerRef = useRef<number | null>(null);
-	const pendingQuestionIdRef = useRef<string | null>(null);
-	pendingQuestionIdRef.current = chat.pendingQuestion?.questionId ?? null;
-	const prevPendingQuestionIdRef = useRef<string | null>(null);
-	const pendingQuestionAnchorRef = useRef<{ questionId: string; cardIndex: number; topOffset: number } | null>(null);
-
-	const capturePendingQuestionAnchor = useCallback(() => {
-		const questionId = pendingQuestionIdRef.current;
-		const scroll = scrollRef.current;
-		const content = scroll?.querySelector<HTMLElement>("[data-conversation-content]");
-		if (!questionId || !scroll || !content) return;
-		const pendingEl = Array.from(content.querySelectorAll<HTMLElement>("[data-pending-question]"))
-			.find((node) => node.dataset.pendingQuestion === questionId);
-		const pendingCard = pendingEl?.querySelector<HTMLElement>(".inno-question-card") ?? pendingEl;
-		if (!pendingCard) return;
-		const cards = Array.from(content.querySelectorAll<HTMLElement>(".inno-question-card"));
-		const cardIndex = cards.indexOf(pendingCard);
-		if (cardIndex < 0) return;
-		pendingQuestionAnchorRef.current = {
-			questionId,
-			cardIndex,
-			topOffset: pendingCard.getBoundingClientRect().top - scroll.getBoundingClientRect().top,
-		};
-	}, []);
-
-	const clearDisclosureAnchor = useCallback(() => {
-		disclosureAnchorRef.current = null;
-		if (disclosureAnchorTimerRef.current !== null) {
-			window.clearTimeout(disclosureAnchorTimerRef.current);
-			disclosureAnchorTimerRef.current = null;
-		}
-	}, []);
-
-	const pinBottomWithinDisclosureCeiling = useCallback((scroll: HTMLElement) => {
-		if (distanceFromScrollBottom(scroll) > 1) {
-			scroll.scrollTop = scroll.scrollHeight;
-		}
-		const anchor = disclosureAnchorRef.current;
-		if (!anchor || !anchor.element.isConnected) return;
-		const anchorTopOffset = anchor.element.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
-		const clamped = clampPinToDisclosureAnchor({
-			scrollTop: scroll.scrollTop,
-			anchorTopOffset,
-			minAnchorTopOffset: anchor.minTopOffset,
-		});
-		if (!clamped.clamped) return;
-		scroll.scrollTop = clamped.nextScrollTop;
-		shouldStickToBottomRef.current = false;
-		clearDisclosureAnchor();
-		setShowLatestButton(distanceFromScrollBottom(scroll) >= STICK_TO_BOTTOM_THRESHOLD_PX);
-	}, [clearDisclosureAnchor]);
-
 	const stickToBottomNow = useCallback(() => {
-		if (chatStore.isLoadingHistory || chatStore.isRestoringQuestionTurn || !shouldStickToBottomRef.current) return;
+		if (chat.isLoadingHistory || !shouldStickToBottomRef.current) return;
 		const scroll = scrollRef.current;
-		if (scroll) pinBottomWithinDisclosureCeiling(scroll);
-	}, [pinBottomWithinDisclosureCeiling]);
-
-	const syncBottomState = useCallback(() => {
-		if (chat.isLoadingHistory) return;
-		const scroll = scrollRef.current;
-		if (!scroll) return;
-		if (shouldStickToBottomRef.current) {
-			pinBottomWithinDisclosureCeiling(scroll);
-			return;
-		}
-		// When auto-stick was paused (e.g. expanding a disclosure ran out of upward
-		// room), show the "back to latest" button only if content overflows below.
-		setShowLatestButton(distanceFromScrollBottom(scroll) >= STICK_TO_BOTTOM_THRESHOLD_PX);
-	}, [chat.isLoadingHistory, pinBottomWithinDisclosureCeiling]);
-
-	// Coalesce ResizeObserver bottom-pinning to one rAF per frame so streaming
-	// height growth never triggers synchronous layout thrashing inside the
-	// observer callback.
-	const scheduleStickToBottom = useCallback(() => {
-		capturePendingQuestionAnchor();
-		if (chat.isLoadingHistory) return;
-		if (stickToBottomFrameRef.current !== null) return;
-		if (typeof requestAnimationFrame !== "function") {
-			syncBottomState();
-			return;
-		}
-		stickToBottomFrameRef.current = requestAnimationFrame(() => {
-			stickToBottomFrameRef.current = null;
-			syncBottomState();
-		});
-	}, [chat.isLoadingHistory, syncBottomState]);
+		if (scroll) scroll.scrollTop = scroll.scrollHeight;
+	}, [chat.isLoadingHistory]);
 
 	useEffect(() => {
 		const el = scrollRef.current;
 		const content = el?.querySelector<HTMLElement>("[data-conversation-content]");
 		if (!el || !content) return;
-		const observer = new ResizeObserver(scheduleStickToBottom);
+		const observer = new ResizeObserver(stickToBottomNow);
 		observer.observe(content);
-		return () => {
-			observer.disconnect();
-			if (stickToBottomFrameRef.current !== null) {
-				cancelAnimationFrame(stickToBottomFrameRef.current);
-				stickToBottomFrameRef.current = null;
-			}
-		};
-	}, [scheduleStickToBottom, sessions.currentSessionId, isWelcome]);
+		return () => observer.disconnect();
+	}, [stickToBottomNow, sessions.currentSessionId]);
 
 	useLayoutEffect(() => {
 		shouldStickToBottomRef.current = true;
 		setShowLatestButton(false);
-		clearDisclosureAnchor();
 		editTargetRef.current = null;
-		pendingQuestionAnchorRef.current = null;
-		prevPendingQuestionIdRef.current = null;
-	}, [sessions.currentSessionId, clearDisclosureAnchor]);
+	}, [sessions.currentSessionId]);
 
-	// Only a real user gesture may release the bottom pin. A scroll event also
-	// fires when streamed content grows by >96px between our pin and the event
-	// dispatch (e.g. the streaming bubble swapping to the taller final render);
-	// treating that as "user scrolled up" strands the view above the reply end.
-	const lastUserScrollGestureRef = useRef(0);
-	const scrollbarDragRef = useRef(false);
-	useEffect(() => {
+	useLayoutEffect(() => {
+		if (chat.isLoadingHistory || !shouldStickToBottomRef.current) return;
 		const el = scrollRef.current;
-		if (!el) return;
-		const mark = () => {
-			lastUserScrollGestureRef.current = performance.now();
-			clearDisclosureAnchor();
-		};
-		const onPointerDown = (event: globalThis.PointerEvent) => {
-			const rect = el.getBoundingClientRect();
-			if (event.clientX >= rect.right - 24) {
-				scrollbarDragRef.current = true;
-				mark();
-			}
-		};
-		const onPointerUp = () => {
-			scrollbarDragRef.current = false;
-		};
-		const onKeyDown = (event: globalThis.KeyboardEvent) => {
-			if (["PageUp", "Home", "ArrowUp", "PageDown", "End", "ArrowDown", " "].includes(event.key)) mark();
-		};
-		const onClickCapture = (event: MouseEvent) => {
-			if (!shouldStickToBottomRef.current) return;
-			const anchorEl = findConversationDisclosureAnchorTarget(event.target);
-			if (!anchorEl) return;
-			// Prefer borrowing space upward while keeping the clicked header inside
-			// the viewport; if upward room runs out, pinBottomWithinDisclosureCeiling
-			// locks the header at minTopOffset and spills the remainder downward.
-			clearDisclosureAnchor();
-			const currentTopOffset = anchorEl.getBoundingClientRect().top - el.getBoundingClientRect().top;
-			disclosureAnchorRef.current = {
-				element: anchorEl,
-				minTopOffset: Math.min(currentTopOffset, DISCLOSURE_TOP_GUTTER_PX),
-			};
-			disclosureAnchorTimerRef.current = window.setTimeout(() => {
-				disclosureAnchorRef.current = null;
-				disclosureAnchorTimerRef.current = null;
-			}, 400);
-		};
-		el.addEventListener("wheel", mark, { passive: true });
-		el.addEventListener("touchstart", mark, { passive: true });
-		el.addEventListener("touchmove", mark, { passive: true });
-		el.addEventListener("pointerdown", onPointerDown);
-		el.addEventListener("keydown", onKeyDown);
-		el.addEventListener("click", onClickCapture, true);
-		window.addEventListener("pointerup", onPointerUp);
-		return () => {
-			clearDisclosureAnchor();
-			el.removeEventListener("wheel", mark);
-			el.removeEventListener("touchstart", mark);
-			el.removeEventListener("touchmove", mark);
-			el.removeEventListener("pointerdown", onPointerDown);
-			el.removeEventListener("keydown", onKeyDown);
-			el.removeEventListener("click", onClickCapture, true);
-			window.removeEventListener("pointerup", onPointerUp);
-		};
-	}, [sessions.currentSessionId, isWelcome, clearDisclosureAnchor]);
+		if (el) el.scrollTop = el.scrollHeight;
+	}, [chat.isLoadingHistory, chat.messages.length, sessions.currentSessionId]);
 
+	const markUserScrollGesture = useCallback(() => {
+		userScrollGestureRef.current = true;
+	}, []);
+	const handleScrollerPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+		const el = scrollRef.current;
+		if (el && event.clientX >= el.getBoundingClientRect().right - 24) markUserScrollGesture();
+	}, [markUserScrollGesture]);
 	const handleChatScroll = useCallback(() => {
 		const el = scrollRef.current;
 		if (!el) return;
-		capturePendingQuestionAnchor();
-		const distanceFromBottom = distanceFromScrollBottom(el);
-		const gestureActive =
-			scrollbarDragRef.current || performance.now() - lastUserScrollGestureRef.current < 1200;
-		const next = resolveChatScrollUpdate({
-			distanceFromBottom,
-			shouldStickToBottom: shouldStickToBottomRef.current,
-			gestureActive,
-		});
-		shouldStickToBottomRef.current = next.nextShouldStickToBottom;
-		setShowLatestButton(next.showLatestButton);
-		if (next.resnapToBottom && !chat.isLoadingHistory) {
-			pinBottomWithinDisclosureCeiling(el);
+		const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+		if (distanceFromBottom < 96) {
+			shouldStickToBottomRef.current = true;
+			userScrollGestureRef.current = false;
+			setShowLatestButton(false);
+			return;
 		}
-	}, [chat.isLoadingHistory, pinBottomWithinDisclosureCeiling]);
+		if (!userScrollGestureRef.current) return;
+		userScrollGestureRef.current = false;
+		shouldStickToBottomRef.current = false;
+		setShowLatestButton(true);
+	}, []);
 	const pauseAutoScroll = useCallback(() => {
 		shouldStickToBottomRef.current = false;
-		clearDisclosureAnchor();
-		if (stickToBottomFrameRef.current !== null) {
-			cancelAnimationFrame(stickToBottomFrameRef.current);
-			stickToBottomFrameRef.current = null;
-		}
 		setShowLatestButton(true);
-	}, [clearDisclosureAnchor]);
+	}, []);
 	const jumpToLatest = useCallback(() => {
 		const el = scrollRef.current;
 		if (!el) return;
-		clearDisclosureAnchor();
 		shouldStickToBottomRef.current = true;
+		userScrollGestureRef.current = false;
 		setShowLatestButton(false);
 		el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-	}, [clearDisclosureAnchor]);
-
-	const syncComposerClearance = useCallback((height: number) => {
-		const scroll = scrollRef.current;
-		if (!scroll) return;
-		// Reserve the opaque input and banners so the last message stays above them.
-		const overlayHeight = `${Math.ceil(height)}px`;
-		if (scroll.style.getPropertyValue("--inno-conversation-composer-height") !== overlayHeight) {
-			scroll.style.setProperty("--inno-conversation-composer-height", overlayHeight);
-			stickToBottomNow();
-		}
-	}, [stickToBottomNow]);
+	}, []);
 
 	const resizeInput = useCallback(() => {
 		const el = inputRef.current;
 		if (!el) return;
-		const previousHeight = el.style.height;
-		const previousOverflowY = el.style.overflowY;
-		resizeComposerTextarea(el);
+		const minHeight = resizeComposerTextarea(el);
 		// Switching to a scrollable textarea changes its usable line width by the
-		// native scrollbar gutter. Refresh the smart-input layers only when the
-		// textarea height or overflow mode actually changed so ordinary single-line
-		// typing does not force a layout pass on every keystroke.
-		if (el.style.height !== previousHeight || el.style.overflowY !== previousOverflowY) {
-			engineRef.current?.syncLayout();
+		// native scrollbar gutter. Refresh the smart-input layers after that style
+		// change so their wrapping and caret coordinates stay in the same viewport.
+		engineRef.current?.syncLayout();
+		const composer = el.closest<HTMLElement>(".inno-composer");
+		if (!composer) return;
+		const textareaHeight = el.getBoundingClientRect().height;
+		const composerHeight = composer.getBoundingClientRect().height;
+		const attachmentRow = composer.querySelector<HTMLElement>(".inno-composer-attachments");
+		const attachmentHeight = attachmentRow
+			? attachmentRow.getBoundingClientRect().height
+				+ Number.parseFloat(window.getComputedStyle(attachmentRow).marginTop || "0")
+				+ Number.parseFloat(window.getComputedStyle(attachmentRow).marginBottom || "0")
+			: 0;
+		const composerContent = composer.closest<HTMLElement>(".inno-conversation-composer-content");
+		const overlayBeforeComposerHeight = composerContent
+			? Math.max(0, composerContent.getBoundingClientRect().height - composerHeight)
+			: 0;
+		const scroll = scrollRef.current;
+		if (scroll) {
+			// Attachments grow from the top of the composer. The center mask only
+			// accounts for half of that row, so add the other half to keep the
+			// conversation body moving up by the attachment's full height. Status
+			// banners and the gap above the composer are also overlaid, so reserve
+			// the whole area before the composer to keep the last message visible.
+			const nextBottomSpace = `${composerHeight / 2 + attachmentHeight / 2 + 12 + CONVERSATION_ACTION_ROW_RESERVE + overlayBeforeComposerHeight}px`;
+			if (scroll.style.getPropertyValue("--inno-conversation-scroll-bottom-space") !== nextBottomSpace) {
+				scroll.style.setProperty("--inno-conversation-scroll-bottom-space", nextBottomSpace);
+				stickToBottomNow();
+			}
 		}
-		if (typeof ResizeObserver === "undefined") {
-			const content = el.closest<HTMLElement>(".inno-conversation-composer-content");
-			if (content) syncComposerClearance(content.getBoundingClientRect().height);
-		}
-	}, [syncComposerClearance]);
+		const welcomeLayout = welcomeLayoutRef.current;
+		if (!welcomeLayout) return;
+		// The attachment row is an independent, variable-height block above the
+		// textarea. Exclude it from the baseline so adding/removing a file cannot
+		// leave a stale welcome-page offset behind when a bubble is rebuilt.
+		const baseComposerHeight = composerHeight - textareaHeight - attachmentHeight + minHeight;
+		const composerGrowth = Math.max(0, composerHeight - baseComposerHeight);
+		welcomeLayout.style.setProperty("--inno-welcome-composer-half-growth", `${composerGrowth / 2}px`);
+	}, [stickToBottomNow]);
 
 	// Coalesce layout reads/writes while the user types or deletes rapidly.
 	// The textarea value and caret stay native and immediate; only the visual
@@ -778,123 +631,41 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 
 	useEffect(() => {
 		const el = inputRef.current;
-		if (!el || typeof ResizeObserver === "undefined") return;
-		const composerContent = el.closest<HTMLElement>(".inno-conversation-composer-content");
-		let width: number | undefined;
-		const observer = new ResizeObserver((entries) => {
-			for (const entry of entries) {
-				if (entry.target === el) {
-					// Vertical changes, such as banners opening during a switch,
-					// do not affect wrapping. Avoid resetting the textarea then.
-					const nextWidth = entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
-					if (nextWidth > 0 && nextWidth !== width) {
-						width = nextWidth;
-						// Coalesce into rAF so resizing the window never triggers a
-						// forced synchronous reflow inside the ResizeObserver pass.
-						scheduleResizeInput();
-					}
-				} else if (composerContent) {
-					syncComposerClearance(entry.borderBoxSize?.[0]?.blockSize ?? composerContent.getBoundingClientRect().height);
-				}
-			}
-		});
-		observer.observe(el, { box: "border-box" });
-		if (composerContent) observer.observe(composerContent, { box: "border-box" });
-		return () => observer.disconnect();
-	}, [isWelcome, scheduleResizeInput, syncComposerClearance]);
-
-	useLayoutEffect(() => {
+		if (!el) return;
 		resizeInput();
+		const composer = el.closest<HTMLElement>(".inno-composer");
+		if (!composer) return;
+		if (typeof ResizeObserver === "undefined") return;
+		// Observe the composer and its overlay lane: attachment rows, smart
+		// bubbles, and status banners can change the covered area independently.
+		const observer = new ResizeObserver(() => resizeInput());
+		observer.observe(composer);
+		const composerContent = composer.closest<HTMLElement>(".inno-conversation-composer-content");
+		if (composerContent) observer.observe(composerContent);
+		return () => observer.disconnect();
 	}, [isWelcome, resizeInput]);
 
-	// Measure the composer and any restored banner BEFORE the initial
-	// stick-to-bottom scroll so `.chat-scroll` already has its final
-	// padding-bottom on frame 1 and does not shift after first paint.
-	useLayoutEffect(() => {
-		const content = inputRef.current?.closest<HTMLElement>(".inno-conversation-composer-content");
-		if (content) syncComposerClearance(content.getBoundingClientRect().height);
-	}, [isWelcome, inlineImages, pasteBlocks, uploads, hasConversationStatus, syncComposerClearance]);
-
-	useLayoutEffect(() => {
-		if (chat.isLoadingHistory || !shouldStickToBottomRef.current) return;
-		const el = scrollRef.current;
-		if (el && distanceFromScrollBottom(el) > 1) el.scrollTop = el.scrollHeight;
-	}, [chat.isLoadingHistory, chat.messages.length, sessions.currentSessionId]);
-
-	// Submitting/dismissing a question card swaps QuestionDialog for a shorter
-	// AnsweredQuestionCard and removes QuestionHint simultaneously. With
-	// overflow-anchor: none on .chat-scroll, compensate scrollTop before paint
-	// so the viewport neither loses bottom-pin nor jumps upward.
-	useLayoutEffect(() => {
-		const currentQuestionId = chat.pendingQuestion?.questionId ?? null;
-		if (currentQuestionId) {
-			capturePendingQuestionAnchor();
-			prevPendingQuestionIdRef.current = currentQuestionId;
-			return;
-		}
-		const anchor = pendingQuestionAnchorRef.current;
-		const prevQuestionId = prevPendingQuestionIdRef.current;
-		prevPendingQuestionIdRef.current = null;
-		pendingQuestionAnchorRef.current = null;
-		if (!anchor || prevQuestionId !== anchor.questionId) return;
-		const el = scrollRef.current;
-		if (!el || chat.isLoadingHistory) return;
-		if (shouldStickToBottomRef.current) {
-			// Clear recent input/scroll gesture marks so the layout shrink does not
-			// trip handleChatScroll into releasing the bottom pin.
-			lastUserScrollGestureRef.current = 0;
-			el.scrollTop = el.scrollHeight;
-			return;
-		}
-		const content = el.querySelector<HTMLElement>("[data-conversation-content]");
-		const nextCard = content?.querySelectorAll<HTMLElement>(".inno-question-card")[anchor.cardIndex];
-		if (!nextCard) return;
-		const nextTopOffset = nextCard.getBoundingClientRect().top - el.getBoundingClientRect().top;
-		const delta = nextTopOffset - anchor.topOffset;
-		if (Math.abs(delta) > 0.5) {
-			el.scrollTop = Math.max(0, el.scrollTop + delta);
-		}
-	}, [chat.pendingQuestion, chat.isLoadingHistory, chat.messages.length, capturePendingQuestionAnchor]);
+	useEffect(() => {
+		resizeInput();
+	}, [isWelcome, inlineImages, pasteBlocks, uploads, hasConversationStatus, resizeInput]);
 
 	const isComposingRef = useRef(false);
-
-	const syncSlashDraft = useCallback((next: string, caret?: number) => {
-		// draftValue only drives the "/" slash-command palette. Skipping state
-		// updates for ordinary prose keeps typing from re-rendering ChatCenter
-		// and the conversation tree on every keystroke.
-		const nextSlash = slashQueryFromDraft(next) !== null ? next : "";
-		setDraftValue((prev) => (prev === nextSlash ? prev : nextSlash));
-		const nextInline = nextSlash ? null : detectInlineTrigger(next, caret ?? next.length);
-		setInlineTrigger((prev) => {
-			if (prev === null && nextInline === null) return prev;
-			if (
-				prev && nextInline
-				&& prev.trigger === nextInline.trigger
-				&& prev.query === nextInline.query
-				&& prev.start === nextInline.start
-				&& prev.end === nextInline.end
-			) {
-				return prev;
-			}
-			return nextInline;
-		});
-		if (nextInline || nextSlash) {
-			setAttachMenuOpen(false);
-		}
-	}, []);
 
 	const handleInput = useCallback(() => {
 		const el = inputRef.current;
 		if (!el) return;
 		draftRef.current = el.value;
-		syncSlashDraft(el.value, el.selectionStart ?? el.value.length);
+		setDraftValue(el.value);
 		setDraftHasContent(el.value.trim().length > 0);
+		setInlineTrigger(slashQueryFromDraft(el.value) === null
+			? detectInlineTrigger(el.value, el.selectionStart ?? el.value.length)
+			: null);
 		// Safari drops in-progress IME composition (e.g. Chinese/Japanese input)
 		// when the textarea's height/overflow/selection is mutated mid-composition,
 		// which is what resizeInput does. Defer the resize until compositionend.
 		if (isComposingRef.current) return;
 		scheduleResizeInput();
-	}, [scheduleResizeInput, syncSlashDraft]);
+	}, [scheduleResizeInput]);
 
 	const handleCompositionStart = useCallback(() => {
 		isComposingRef.current = true;
@@ -913,13 +684,9 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 	const smartInputEnabled = smartSettings?.enabled === true;
 
 	const showSmartToast = useCallback((message: string, error?: boolean) => {
-		pushNotice({
-			id: `chat-toast:${error ? "error" : "info"}:${message}`,
-			scope: "chat",
-			tone: error ? "danger" : "neutral",
-			title: message,
-			duration: error ? 5000 : 2600,
-		});
+		setSmartToast({ message, error });
+		if (smartToastTimer.current !== null) window.clearTimeout(smartToastTimer.current);
+		smartToastTimer.current = window.setTimeout(() => setSmartToast(null), 2200);
 	}, []);
 	const notifyUploadLimitExceeded = useCallback((count: number) => {
 		showSmartToast(t("chat.uploadTooLarge", "有 {{count}} 个文件超过 {{limit}} 上限，未添加。", {
@@ -932,6 +699,9 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 		if (oversized.length > 0) notifyUploadLimitExceeded(oversized.length);
 		return files.filter((file) => file.size <= DEFAULT_UPLOAD_MAX_BYTES);
 	}, [notifyUploadLimitExceeded]);
+	useEffect(() => () => {
+		if (smartToastTimer.current !== null) window.clearTimeout(smartToastTimer.current);
+	}, []);
 
 	const takeAttachment = useCallback((path: string): EngineAttachmentItem | undefined => {
 		const item = uploadsRef.current.find((entry) => entry.path === path || entry.fileName === path);
@@ -953,10 +723,13 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 		const el = inputRef.current;
 		if (!el) return;
 		draftRef.current = el.value;
-		syncSlashDraft(el.value);
+		setDraftValue(el.value);
 		setDraftHasContent(el.value.trim().length > 0);
+		setInlineTrigger(slashQueryFromDraft(el.value) === null
+			? detectInlineTrigger(el.value, el.selectionStart ?? el.value.length)
+			: null);
 		scheduleResizeInput();
-	}, [scheduleResizeInput, syncSlashDraft]);
+	}, [scheduleResizeInput]);
 
 	const rectOfChip = (chip: HTMLElement): SmartPanelState["anchor"] => {
 		const rect = chip.getBoundingClientRect();
@@ -1002,9 +775,8 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 	}, [openSmartAgentPanel]);
 
 	const openSkillPanel = useCallback((skillName: string) => {
-		// Land on the Skills Warehouse with the lightweight detail modal open
-		// instead of dropping straight into the file-tree source editor.
-		skillsStore.openSkillPreview(skillName);
+		void skillsStore.selectSkill(skillName);
+		// Skills graduated from a right-panel tab to a full workbench page.
 		appStore.setPage("skills");
 	}, []);
 
@@ -1114,10 +886,27 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 
 	const buildSessionInput = useCallback((): CreateSessionInput | { __error: string } => {
 		if (wsMode === "temp") return { newWorkspace: { isTemp: true } };
+		if (wsMode === "new") {
+			const trimmed = wsName.trim();
+			if (!trimmed) return { __error: t("chat.errWsName") };
+			return { newWorkspace: { name: trimmed, isTemp: false } };
+		}
 		if (!wsExistingId) return { __error: t("chat.errWsSelect") };
 		return { workspaceId: wsExistingId };
-	}, [wsMode, wsExistingId, t]);
+	}, [wsMode, wsName, wsExistingId, t]);
 
+	const pickWorkspaceFiles = useCallback((paths: string[]) => {
+		const uniquePaths = [...new Set(paths.filter(Boolean))];
+		if (uniquePaths.length === 0) return;
+		setWsError("");
+		setUploads((current) => {
+			const existing = new Set(current.filter((item) => item.source === "workspace").map((item) => item.path));
+			const additions = uniquePaths
+				.filter((path) => !existing.has(path))
+				.map((path) => workspacePendingUpload(path));
+			return additions.length > 0 ? [...current, ...additions] : current;
+		});
+	}, []);
 
 	const handleSend = useCallback(() => {
 		const engine = engineRef.current;
@@ -1127,9 +916,7 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 		const rawValue = outgoing ? outgoing.visibleText : inputRef.current?.value ?? draftRef.current;
 		const input = [rawValue.trim(), ...pasteBlocks.map((block) => block.text.trim())].filter(Boolean).join("\n\n");
 		if ((!input && uploads.length === 0 && inlineImages.length === 0) || chat.isSending || isUploading) return;
-		clearDisclosureAnchor();
 		shouldStickToBottomRef.current = true;
-		setShowLatestButton(false);
 		const pendingUploads = [...uploads];
 		const pendingImages = [...inlineImages];
 
@@ -1137,6 +924,9 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 			draftRef.current = "";
 			setDraftValue("");
 			setDraftHasContent(false);
+			setAttachMenuOpen(false);
+			setInlineTrigger(null);
+			setInlineDismissedKey(null);
 			if (inputRef.current) {
 				inputRef.current.value = "";
 				resizeInput();
@@ -1156,12 +946,9 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 					}
 					setWsError("");
 					rememberWsChoice(wsMode, wsExistingId);
-					// Abort here if session creation failed or was superseded by
-					// a concurrent navigation, so the user's draft is preserved.
-					targetSessionId = await sessionsStore.createSessionWith(wsInput);
-					if (!targetSessionId) return;
+					await sessionsStore.createSessionWith(wsInput);
+					targetSessionId = sessionsStore.currentSessionId;
 				}
-				if (!targetSessionId) return;
 
 				const targetWorkspaceId = workspaceStore.activeWorkspaceId ?? uploadWorkspaceId ?? undefined;
 				const toUpload = pendingUploads.filter((item) => item.source === "local" && item.status !== "failed" && item.file);
@@ -1204,28 +991,23 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 				// Local files bound to keyword bubbles upload through the same
 				// per-file pipeline; successes fold back into their bindings,
 				// failures stay retryable and skip this message.
-				// Creating a session on the welcome screen can remount the composer
-				// (`welcome` → `session`), replacing the engine instance while
-				// preserving its adopted slots. Always target the currently mounted
-				// engine so upload progress and completion sync to the visible DOM.
 				const uploadedForBindings: Array<{ word: string; wordIndex: number; uid: number; path: string }> = [];
 				let engineSkipped = 0;
-				const currentEngine = () => engineRef.current ?? engine;
-				if (currentEngine() && outgoing) {
+				if (engine && outgoing) {
 					for (const pending of outgoing.pendingFiles) {
 						const uid = pending.file.uid;
-						currentEngine()?.setUploadProgress(uid, 0);
+						engine.setUploadProgress(uid, 0);
 						try {
 							const node = await uploadWorkspaceFileWithProgress(
 								pending.file.path,
 								pending.file.file,
 								targetWorkspaceId,
-								(loaded, total) => currentEngine()?.setUploadProgress(uid, total > 0 ? Math.min(100, (loaded / total) * 100) : 0),
+								(loaded, total) => engine.setUploadProgress(uid, total > 0 ? Math.min(100, (loaded / total) * 100) : 0),
 							);
-							currentEngine()?.completeUpload(uid, node.path);
+							engine.completeUpload(uid, node.path);
 							uploadedForBindings.push({ word: pending.word, wordIndex: pending.wordIndex, uid, path: node.path });
 						} catch {
-							currentEngine()?.failUpload(uid);
+							engine.failUpload(uid);
 							engineSkipped++;
 						}
 					}
@@ -1291,13 +1073,10 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 				setUploads((current) => current.filter((entry) => entry.status === "failed"));
 				setInlineImages([]);
 				setWsError("");
-				// Include previously failed/in-flight bound files skipped by
-				// `buildOutgoing` so they are never silently dropped without notice.
-				const skippedTotal = failedNames.length + engineSkipped + (outgoing?.skippedCount ?? 0);
+				const skippedTotal = failedNames.length + engineSkipped;
 				if (skippedTotal > 0) {
 					showSmartToast(t("chat.smartInput.uploadSkippedCount", "有 {{count}} 个文件未上传成功，未随消息发送，已回到附件栏可重试", { count: skippedTotal }), true);
 				}
-				sessionsStore.showPendingSession(targetSessionId, messageContent);
 				void chatStore.send(messageContent, imagesToSend, targetSessionId, attachments);
 			} catch (error) {
 				setWsError(error instanceof Error ? error.message : t("chat.errCreateSession"));
@@ -1325,6 +1104,9 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 	const setComposerText = useCallback((text: string) => {
 		draftRef.current = text;
 		setDraftValue(text);
+		setDraftHasContent(text.trim().length > 0);
+		setInlineTrigger(null);
+		setInlineDismissedKey(null);
 		const el = inputRef.current;
 		if (el) {
 			el.value = text;
@@ -1339,10 +1121,9 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 	}, [engineRef, resizeInput]);
 
 	const handleEditMessage = useCallback((message: ChatMessage) => {
-		if (chatStore.isSending || chatStore.pendingQuestion || isUploadingRef.current) return;
+		if (chat.isSending || isUploading) return;
 		const sessionId = sessions.currentSessionId;
-		const entryId = message.entryId;
-		if (!sessionId || !entryId) return;
+		if (!sessionId || !message.entryId) return;
 		const content = message.content.trim();
 		const attachments = message.attachments;
 		const bindingFiles = attachments?.bindings.flatMap((binding) => binding.files) ?? [];
@@ -1354,211 +1135,36 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 			: parseAgentCommandMessage(content);
 		const editableText = command ? (command.args ? ` ${command.args}` : "") : content;
 		const currentDraft = inputRef.current?.value ?? draftRef.current;
-		const applyEdit = () => {
-			editTargetRef.current = { sessionId, entryId };
-			setInlineImages([]);
-			setPasteBlocks([]);
+		if (currentDraft.trim() && currentDraft.trim() !== editableText.trim() && !window.confirm(t("chat.replaceDraftConfirm"))) return;
+		editTargetRef.current = { sessionId, entryId: message.entryId };
+		setInlineImages([]);
+		setPasteBlocks([]);
 
-			if (command) {
-				setComposerText(editableText);
-				const engine = engineRef.current;
-				const useAgentBubble = Boolean(engine && smartInputEnabled && smartSettings?.allowAgentCommands === true);
-				if (!useAgentBubble || !engine || !engine.insertAgentCommandAsBubble(command.command, 0, 0)) {
-					setComposerText(`/${command.command}${command.args ? ` ${command.args}` : ""}`);
-				}
-			} else {
-				setComposerText(content);
-				const engine = smartInputEnabled ? engineRef.current : null;
-				const unplacedBindings = engine?.restoreBindings(attachments?.bindings ?? []) ?? bindingFiles;
-				const looseFiles = engine ? [...(attachments?.loose ?? []), ...unplacedBindings] : [...bindingFiles, ...(attachments?.loose ?? [])];
-				setUploads(pendingUploadsFromRefs(looseFiles));
+		if (command) {
+			setComposerText(editableText);
+			const engine = engineRef.current;
+			const useAgentBubble = Boolean(engine && smartInputEnabled && smartSettings?.allowAgentCommands === true);
+			if (!useAgentBubble || !engine || !engine.insertAgentCommandAsBubble(command.command, 0, 0)) {
+				setComposerText(`/${command.command}${command.args ? ` ${command.args}` : ""}`);
 			}
-
-			if (command) {
-				// Agent command bubbles cannot own files, so keep any unusual mixed
-				// command/file message editable by returning every file to the loose row.
-				setUploads(pendingUploadsFromRefs([...bindingFiles, ...(attachments?.loose ?? [])]));
-			}
-			showSmartToast(t("chat.editLoaded"));
-		};
-		if (currentDraft.trim() && currentDraft.trim() !== editableText.trim()) {
-			void promptConfirm({ message: t("chat.replaceDraftConfirm") }).then((confirmed) => {
-				if (confirmed) applyEdit();
-			});
-			return;
+		} else {
+			setComposerText(content);
+			const engine = smartInputEnabled ? engineRef.current : null;
+			const unplacedBindings = engine?.restoreBindings(attachments?.bindings ?? []) ?? bindingFiles;
+			const looseFiles = engine ? [...(attachments?.loose ?? []), ...unplacedBindings] : [...bindingFiles, ...(attachments?.loose ?? [])];
+			setUploads(pendingUploadsFromRefs(looseFiles));
 		}
-		applyEdit();
-	}, [sessions.currentSessionId, setComposerText, showSmartToast, smartInputEnabled, smartSettings?.allowAgentCommands, t]);
+
+		if (command) {
+			// Agent command bubbles cannot own files, so keep any unusual mixed
+			// command/file message editable by returning every file to the loose row.
+			setUploads(pendingUploadsFromRefs([...bindingFiles, ...(attachments?.loose ?? [])]));
+		}
+		showSmartToast(t("chat.editLoaded"));
+	}, [chat.isSending, isUploading, sessions.currentSessionId, setComposerText, showSmartToast, smartInputEnabled, smartSettings?.allowAgentCommands, t]);
 
 	const slashQuery = slashQueryFromDraft(draftValue);
 	const slashPaletteOpen = slashQuery !== null && slashDismissedFor !== draftValue && !chat.isSending;
-
-	const inlineTriggerKey = inlineTrigger ? `${inlineTrigger.trigger}:${inlineTrigger.start}:${inlineTrigger.query}` : null;
-	const inlineMenuOpen = !slashPaletteOpen && inlineTrigger !== null && inlineDismissedKey !== inlineTriggerKey && !chat.isSending;
-	const plusMenuOpen = attachMenuOpen && !slashPaletteOpen && !inlineMenuOpen && !chat.isSending;
-
-	// Lazy-load skills catalog once the user opens `+` or `$` so the list has
-	// real enabled skills and localized descriptions.
-	useEffect(() => {
-		if ((plusMenuOpen || (inlineMenuOpen && inlineTrigger?.trigger === "$")) && !skillsState.hasLoaded) {
-			void skillsStore.load();
-		}
-	}, [plusMenuOpen, inlineMenuOpen, inlineTrigger?.trigger, skillsState.hasLoaded]);
-
-	const enabledSkills = useMemo<ComposerSkillItem[]>(() => {
-		const lang = i18n.language || "zh-CN";
-		if (skillsState.skills.length > 0) {
-			return skillsState.skills
-				.filter((skill) => skill.enabled)
-				.map((skill) => ({
-					name: skill.name,
-					displayName: getFriendlySkillName(skill.name, lang, skillsState.displayCopies[skill.name]),
-					description: getFriendlySkillDescription(skill.name, lang, skillsState.displayCopies[skill.name]) || skill.description,
-				}));
-		}
-		return slashCommands
-			.filter((command) => command.source === "skill")
-			.map((command) => {
-				const slug = command.name.replace(/^skill:/, "");
-				return {
-					name: slug,
-					displayName: getFriendlySkillName(slug, lang, skillsState.displayCopies[slug]),
-					description: getFriendlySkillDescription(slug, lang, skillsState.displayCopies[slug]) || command.description || "",
-				};
-			});
-	}, [i18n.language, skillsState.skills, skillsState.displayCopies, slashCommands]);
-
-	const workspaceSessions = useMemo(() => selectWorkspaceSessions({
-		sessions: sessions.list,
-		workspaces: workspaces.list,
-		activeWorkspaceId: activeWorkspaceId ?? null,
-		currentSessionId: sessions.currentSessionId,
-	}), [sessions.list, workspaces.list, activeWorkspaceId, sessions.currentSessionId]);
-
-	const actionMenuMode = plusMenuOpen
-		? "plus"
-		: inlineMenuOpen && inlineTrigger
-			? (inlineTrigger.trigger === "@" ? "context" : "skill")
-			: null;
-
-	const actionMenuEntries = useMemo<ComposerActionEntry[]>(() => {
-		if (actionMenuMode === "plus") {
-			return buildPlusMenuEntries({
-				skills: enabledSkills,
-				files: workspaceFiles,
-				sessions: workspaceSessions,
-			});
-		}
-		if (actionMenuMode === "context") {
-			return buildContextMentionEntries({
-				files: workspaceFiles,
-				sessions: workspaceSessions,
-				query: inlineTrigger?.query ?? "",
-			});
-		}
-		if (actionMenuMode === "skill") {
-			return buildSkillMentionEntries({
-				skills: enabledSkills,
-				query: inlineTrigger?.query ?? "",
-			});
-		}
-		return [];
-	}, [actionMenuMode, enabledSkills, workspaceFiles, workspaceSessions, inlineTrigger?.query]);
-
-	useEffect(() => {
-		setActionMenuActiveIndex(0);
-	}, [actionMenuMode, inlineTriggerKey]);
-
-	const applyRangeEdit = useCallback((start: number, end: number, replacement: string) => {
-		const el = inputRef.current;
-		const current = el?.value ?? draftRef.current;
-		const { nextValue, nextCaret } = replaceTextRange(current, start, end, replacement);
-		setComposerText(nextValue);
-		requestAnimationFrame(() => {
-			const target = inputRef.current;
-			if (!target) return;
-			target.focus({ preventScroll: true });
-			target.setSelectionRange(nextCaret, nextCaret);
-		});
-	}, [setComposerText]);
-
-	const handleToggleAttachMenu = useCallback(() => {
-		setAttachMenuOpen((prev) => {
-			if (!prev) {
-				const el = inputRef.current;
-				savedSelectionRef.current = el
-					? { start: el.selectionStart ?? el.value.length, end: el.selectionEnd ?? el.value.length }
-					: null;
-				setInlineTrigger(null);
-			}
-			return !prev;
-		});
-	}, []);
-
-	const handleCloseActionMenu = useCallback(() => {
-		if (plusMenuOpen) {
-			setAttachMenuOpen(false);
-		} else if (inlineMenuOpen && inlineTriggerKey) {
-			setInlineDismissedKey(inlineTriggerKey);
-		}
-	}, [plusMenuOpen, inlineMenuOpen, inlineTriggerKey]);
-
-	const pickWorkspaceFiles = useCallback((paths: string[]) => {
-		const uniquePaths = [...new Set(paths.filter(Boolean))];
-		if (uniquePaths.length === 0) return;
-		setWsError("");
-		setUploads((current) => {
-			const existing = new Set(current.filter((item) => item.source === "workspace").map((item) => item.path));
-			const additions = uniquePaths
-				.filter((path) => !existing.has(path))
-				.map((path) => workspacePendingUpload(path));
-			return additions.length > 0 ? [...current, ...additions] : current;
-		});
-	}, []);
-
-	const handleActionMenuSelect = useCallback((entry: ComposerActionEntry) => {
-		const fromInline = inlineMenuOpen && inlineTrigger ? inlineTrigger : null;
-		setAttachMenuOpen(false);
-		setInlineTrigger(null);
-		setInlineDismissedKey(null);
-
-		if (entry.kind === "attachment") {
-			fileInputRef.current?.click();
-			return;
-		}
-
-		if (entry.kind === "file") {
-			if (fromInline) {
-				applyRangeEdit(fromInline.start, fromInline.end, "");
-			} else {
-				inputRef.current?.focus({ preventScroll: true });
-			}
-			pickWorkspaceFiles([entry.file.path]);
-			return;
-		}
-
-		const el = inputRef.current;
-		const current = el?.value ?? draftRef.current;
-		const fallbackRange = savedSelectionRef.current ?? { start: current.length, end: current.length };
-		const range = fromInline ? { start: fromInline.start, end: fromInline.end } : fallbackRange;
-
-		if (entry.kind === "skill") {
-			const commandName = `skill:${entry.skill.name}`;
-			if (smartInputEnabled && smartSettings?.allowAgentCommands === true) {
-				if (engineRef.current?.insertAgentCommandAsBubble(commandName, range.start, range.end)) return;
-			}
-			applyRangeEdit(range.start, range.end, `/${commandName} `);
-			return;
-		}
-
-		if (entry.kind === "session") {
-			const refWord = t("chat.actionMenu.sessionReference", { name: entry.session.name });
-			if (smartInputEnabled && engineRef.current?.insertSessionAsBubble(entry.session, refWord, range.start, range.end)) {
-				return;
-			}
-			applyRangeEdit(range.start, range.end, `${refWord} `);
-		}
-	}, [applyRangeEdit, engineRef, inlineMenuOpen, inlineTrigger, pickWorkspaceFiles, smartInputEnabled, smartSettings?.allowAgentCommands, t]);
 
 	const slashAppActions = useMemo(() => {
 		const actions: Array<{ action: SlashPaletteAction; name: string; description: string }> = [];
@@ -1626,6 +1232,103 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 		setComposerText(`/${entry.name} `);
 	}, [engineRef, setComposerText, smartInputEnabled, smartSettings?.allowAgentCommands]);
 
+	const inlineTriggerKey = inlineTrigger ? `${inlineTrigger.trigger}:${inlineTrigger.start}:${inlineTrigger.query}` : null;
+	const inlineMenuOpen = !slashPaletteOpen && inlineTrigger !== null && inlineDismissedKey !== inlineTriggerKey && !chat.isSending && !isUploading;
+	const plusMenuOpen = attachMenuOpen && !slashPaletteOpen && !inlineMenuOpen && !chat.isSending && !isUploading;
+	const actionMenuMode = plusMenuOpen
+		? "plus" as const
+		: inlineMenuOpen && inlineTrigger
+			? (inlineTrigger.trigger === "@" ? "context" as const : "skill" as const)
+			: null;
+	const enabledSkills = useMemo<ComposerSkillItem[]>(() => {
+		const lang = i18n.language || "zh-CN";
+		return skillsState.skills
+			.filter((skill) => skill.enabled)
+			.map((skill) => ({
+				name: skill.name,
+				displayName: getFriendlySkillName(skill.name, lang),
+				description: getFriendlySkillDescription(skill.name, lang) || skill.description,
+			}));
+	}, [i18n.language, skillsState.skills]);
+	const workspaceSessions = useMemo(() => selectWorkspaceSessions({
+		sessions: sessions.list,
+		workspaces: workspaces.list,
+		activeWorkspaceId: activeWorkspaceId ?? null,
+		currentSessionId: sessions.currentSessionId,
+	}), [sessions.list, workspaces.list, activeWorkspaceId, sessions.currentSessionId]);
+	const actionMenuEntries = useMemo<ComposerActionEntry[]>(() => {
+		if (actionMenuMode === "plus") return buildPlusMenuEntries({ skills: enabledSkills, files: workspaceFiles, sessions: workspaceSessions });
+		if (actionMenuMode === "context") return buildContextMentionEntries({ files: workspaceFiles, sessions: workspaceSessions, query: inlineTrigger?.query ?? "" });
+		if (actionMenuMode === "skill") return buildSkillMentionEntries({ skills: enabledSkills, query: inlineTrigger?.query ?? "" });
+		return [];
+	}, [actionMenuMode, enabledSkills, workspaceFiles, workspaceSessions, inlineTrigger?.query]);
+
+	useEffect(() => {
+		setActionMenuActiveIndex(0);
+	}, [actionMenuMode, inlineTriggerKey]);
+	useEffect(() => {
+		if ((plusMenuOpen || (inlineMenuOpen && inlineTrigger?.trigger === "$")) && !skillsState.hasLoaded) void skillsStore.load();
+	}, [plusMenuOpen, inlineMenuOpen, inlineTrigger?.trigger, skillsState.hasLoaded]);
+
+	const applyComposerRangeEdit = useCallback((start: number, end: number, replacement: string) => {
+		const current = inputRef.current?.value ?? draftRef.current;
+		const { nextValue, nextCaret } = replaceTextRange(current, start, end, replacement);
+		setComposerText(nextValue);
+		requestAnimationFrame(() => {
+			const target = inputRef.current;
+			if (!target) return;
+			target.focus({ preventScroll: true });
+			target.setSelectionRange(nextCaret, nextCaret);
+		});
+	}, [setComposerText]);
+	const handleToggleAttachMenu = useCallback(() => {
+		setAttachMenuOpen((open) => {
+			if (!open) {
+				const el = inputRef.current;
+				savedComposerSelectionRef.current = el
+					? { start: el.selectionStart ?? el.value.length, end: el.selectionEnd ?? el.value.length }
+					: null;
+				setInlineTrigger(null);
+			}
+			return !open;
+		});
+	}, []);
+	const handleCloseActionMenu = useCallback(() => {
+		if (plusMenuOpen) setAttachMenuOpen(false);
+		else if (inlineMenuOpen && inlineTriggerKey) setInlineDismissedKey(inlineTriggerKey);
+	}, [plusMenuOpen, inlineMenuOpen, inlineTriggerKey]);
+	const handleActionMenuSelect = useCallback((entry: ComposerActionEntry) => {
+		const fromInline = inlineMenuOpen && inlineTrigger ? inlineTrigger : null;
+		setAttachMenuOpen(false);
+		setInlineTrigger(null);
+		setInlineDismissedKey(null);
+		if (entry.kind === "attachment") {
+			fileInputRef.current?.click();
+			return;
+		}
+		if (entry.kind === "file") {
+			if (fromInline) applyComposerRangeEdit(fromInline.start, fromInline.end, "");
+			else inputRef.current?.focus({ preventScroll: true });
+			pickWorkspaceFiles([entry.file.path]);
+			return;
+		}
+		const current = inputRef.current?.value ?? draftRef.current;
+		const fallbackRange = savedComposerSelectionRef.current ?? { start: current.length, end: current.length };
+		const range = fromInline ? { start: fromInline.start, end: fromInline.end } : fallbackRange;
+		if (entry.kind === "skill") {
+			const commandName = `skill:${entry.skill.name}`;
+			if (smartInputEnabled && smartSettings?.allowAgentCommands === true
+				&& engineRef.current?.insertAgentCommandAsBubble(commandName, range.start, range.end)) return;
+			applyComposerRangeEdit(range.start, range.end, `/${commandName} `);
+			return;
+		}
+		const refWord = t("chat.actionMenu.sessionReference", { name: entry.session.name });
+		// Session references remain local smart-input tokens. The existing send
+		// pipeline serializes their visible words; no additional server payload is added.
+		if (smartInputEnabled && engineRef.current?.insertSessionAsBubble(entry.session, refWord, range.start, range.end)) return;
+		applyComposerRangeEdit(range.start, range.end, `${refWord} `);
+	}, [applyComposerRangeEdit, inlineMenuOpen, inlineTrigger, pickWorkspaceFiles, setComposerText, smartInputEnabled, smartSettings?.allowAgentCommands, t]);
+
 	const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
 		if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 		if (slashPaletteOpen) {
@@ -1691,11 +1394,9 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 	}, []);
 	const handleReconnect = useCallback(() => void chatStore.reconnect(), []);
 	const handleRetry = useCallback(() => {
-		clearDisclosureAnchor();
 		shouldStickToBottomRef.current = true;
-		setShowLatestButton(false);
 		void chatStore.retry();
-	}, [clearDisclosureAnchor]);
+	}, []);
 
 	const addImageFiles = useCallback((files: File[]) => {
 		const accepted = filterUploadFiles(files);
@@ -1719,7 +1420,7 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 		el.focus({ preventScroll: true });
 		el.setRangeText(block.text, start, end, "end");
 		draftRef.current = el.value;
-		syncSlashDraft(el.value);
+		setDraftValue(el.value);
 		setDraftHasContent(el.value.trim().length > 0);
 		setPasteBlocks((prev) => prev.filter((item) => item.id !== blockId));
 		resizeInput();
@@ -1729,7 +1430,7 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 		// setRangeText can update scrollTop without emitting a native scroll
 		// event; keep the smart-input mirror aligned with the textarea viewport.
 		el.dispatchEvent(new Event("scroll"));
-	}, [pasteBlocks, resizeInput, syncSlashDraft]);
+	}, [pasteBlocks, resizeInput]);
 
 	const handlePaste = useCallback((event: ClipboardEvent<HTMLTextAreaElement>) => {
 		// SmartInputEngine handles its private clipboard format before React's
@@ -1863,10 +1564,9 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 			onToggleModelPicker={toggleModelPicker}
 			onCloseModelPicker={closeModelPicker}
 			onModelSelect={handleModelSelect}
-			onThinkingLevelChange={handleThinkingLevelChange}
 			onOpenModelSettings={openModelSettings}
 			onToggleAttachMenu={handleToggleAttachMenu}
-			onCloseAttachMenu={() => setAttachMenuOpen(false)}
+			onCloseAttachMenu={handleCloseActionMenu}
 			attachTriggerRef={attachTriggerRef}
 			onPickWorkspaceFiles={pickWorkspaceFiles}
 			onDropFiles={addLocalFiles}
@@ -1878,9 +1578,9 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 					entries={slashEntries}
 					activeIndex={slashActiveIndex}
 					query={slashQuery ?? ""}
-					side={isWelcome ? "bottom" : "top"}
 					onSelect={handleSlashSelect}
 					onActiveChange={setSlashActiveIndex}
+					side={isWelcome ? "bottom" : "top"}
 				/>
 			) : undefined}
 			actionMenu={actionMenuMode ? (
@@ -1907,8 +1607,7 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 			workspaces={workspaces.list}
 			selectedWorkspaceId={selectedWorkspaceId}
 			selectedKind={selectedKind}
-			onCreate={() => setConfigurationWorkspace("new")}
-			onEdit={setConfigurationWorkspace}
+			newWorkspaceName={wsMode === "new" ? wsName : ""}
 			busy={isSwitchingWorkspace}
 			disabled={isUploading || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission)}
 			onChange={handleWorkspaceChange}
@@ -1918,16 +1617,6 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 
 	const questionHint = chat.pendingQuestion ? <QuestionHint scrollRef={scrollRef} pendingQuestionId={chat.pendingQuestion.questionId} /> : null;
 	const busyBlocker = sessions.busyBlocker ? <BusyBlocker busyBlocker={sessions.busyBlocker} /> : null;
-	const queuePanel = (
-		<QueuePanel
-			isWelcome={isWelcome}
-			queueBlocker={chat.queueBlocker}
-			blockerResolved={chat.blockerResolved}
-			chatQueue={chat.chatQueue}
-			currentSessionId={sessions.currentSessionId}
-			sessions={sessions.list}
-		/>
-	);
 
 	// Conversation header (InnoSpark anatomy): session topic + workspace switcher +
 	// right-panel toggle. The panel flip mirrors the workspace panel's own
@@ -1958,6 +1647,9 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 			onConfirm={() => void handleWorkspaceSwitchConfirm()}
 			onCancel={closeWorkspaceSwitch}
 		/>
+	) : null;
+	const smartToastNode = smartToast ? (
+		<div className={`inno-smart-toast ${smartToast.error ? "is-error" : ""}`} role="status">{smartToast.message}</div>
 	) : null;
 	const btwControl = !isWelcome && sessions.currentSessionId ? (
 		<button
@@ -1994,49 +1686,25 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 			takeAttachment={takeAttachment}
 			onWorkspaceHighlight={highlightWorkspace}
 			refreshKey={smartPanelRefresh}
-			preferredSide={isWelcome ? "bottom" : "top"}
 			onOpenFilePreview={openSmartFilePreview}
 		/>
 	) : null;
 
-	const scheduledRunBanner = useMemo(() => <ScheduledRunBanner />, []);
-	const btwPanelNode = useMemo(() => <BtwPanel />, []);
+	const scheduledRunBanner = <ScheduledRunBanner />;
 
 	if (isWelcome) {
 		return (
 			<>
 			{smartOverlayNode}
 			<ChatWelcome
-				topOverlay={<>{scheduledRunBanner}{queuePanel}</>}
+				topOverlay={scheduledRunBanner}
+				welcomeLayoutRef={welcomeLayoutRef}
 				questionHint={questionHint}
 				busyBlocker={busyBlocker}
+				smartToast={smartToastNode}
 				composer={renderComposer(t("chat.welcomePlaceholder"))}
 				wsError={wsError}
-				shortcuts={<HomeShortcuts workspaces={workspaces.list} selectedId={selectedWorkspaceId}
-					disabled={isUploading || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission)}
-					onSelect={(workspaceId) => {
-						void handleWorkspaceChange({ kind: "workspace", workspaceId });
-						inputRef.current?.focus();
-					}}
-					onOpenSession={(sessionId) => {
-						void sessionsStore.openSession(sessionId);
-					}}
-					onCreate={() => setConfigurationWorkspace("new")}
-					onEdit={setConfigurationWorkspace} />}
 			/>
-			{configurationWorkspace ? <WorkspaceConfigurationDialog
-				workspace={configurationWorkspace === "new" ? undefined : configurationWorkspace}
-				workspaces={workspaces.list}
-				onClose={() => setConfigurationWorkspace(null)}
-				onSaved={(workspace, pin) => {
-					if (pin) homeShortcutsStore.add(`workspace:${workspace.id}`);
-					if (configurationWorkspace === "new") {
-						void handleWorkspaceChange({ kind: "workspace", workspaceId: workspace.id });
-						rememberWsChoice("existing", workspace.id);
-					}
-					setConfigurationWorkspace(null);
-				}}
-			/> : null}
 			</>
 		);
 	}
@@ -2047,24 +1715,24 @@ export function ChatCenter({ onOpenPresetPanels, onPreviewFile }: ChatCenterProp
 		{workspaceSwitchModal}
 		<ChatConversation
 			chat={chat}
-			sessionId={sessions.currentSessionId}
-			searchTarget={searchTarget?.sessionId === sessions.currentSessionId ? searchTarget : null}
-			onSearchTargetHandled={onSearchTargetHandled}
 			topOverlay={scheduledRunBanner}
-			queuePanel={queuePanel}
 			// Job-run conversations carry the full job prompt as the user turn —
 			// collapse it to its first line so it doesn't drown the conversation.
 			collapseUserMessages={currentSessionMeta?.origin === "scheduler"}
 			scrollRef={scrollRef}
 			onScroll={handleChatScroll}
+			onWheel={markUserScrollGesture}
+			onTouchStart={markUserScrollGesture}
+			onPointerDown={handleScrollerPointerDown}
 			onPauseAutoScroll={pauseAutoScroll}
 			showLatestButton={showLatestButton}
 			onJumpToLatest={jumpToLatest}
 			questionHint={questionHint}
 			busyBlocker={busyBlocker}
+			smartToast={smartToastNode}
 			composer={renderComposer(t("chat.composerPlaceholder"))}
 			btwControl={btwControl}
-			btwPanel={btwPanelNode}
+			btwPanel={<BtwPanel />}
 			onOpenAttachment={openChatAttachmentPreview}
 			onOpenDocument={openDocumentPreview}
 			onOpenSkill={openSkillPanel}

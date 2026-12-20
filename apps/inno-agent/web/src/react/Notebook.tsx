@@ -1,15 +1,26 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { Network, FileText, PanelLeftClose, PanelLeftOpen, ClipboardCheck } from "lucide-react";
 import { appStore } from "../stores/app-store.js";
 import { DESKTOP_SIDEBAR_MIN_WIDTH, getMaximumSidebarWidth } from "../stores/app-layout.js";
 import { notebookStore } from "../stores/notebook-store.js";
 import { useStoreSnapshot } from "./hooks.js";
-import { getTabTriggerId, IconButton, ResizeHandle, TabPanel, Tabs } from "./ui/index.js";
+import { getTabTriggerId, IconButton, ResizeHandle, Spinner, TabPanel, Tabs } from "./ui/index.js";
 import { GraphView } from "./notebook/GraphView.js";
 import { NotebookSidebar } from "./notebook/NotebookSidebar.js";
-import { PageView } from "./notebook/PageView.js";
 import { ReviewView } from "./notebook/ReviewView.js";
+
+// Load the custom-element registry only after the Notebook module graph has
+// initialized. A static PageView -> pi-web-ui edge lets Rollup place shared
+// pi-web-ui dependencies back into the Notebook chunk, producing a circular
+// chunk and a top-level `Cannot access … before initialization` failure.
+const PageView = lazy(async () => {
+	const [module] = await Promise.all([
+		import("./notebook/PageView.js"),
+		import("@earendil-works/pi-web-ui"),
+	]);
+	return { default: module.PageView };
+});
 
 export interface NotebookProps {
 	/**
@@ -111,7 +122,9 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 					? <GraphView />
 					: state.view === "reviews"
 						? <ReviewView reviews={state.reviews} onOpenPage={(path) => void notebookStore.selectPage(path)} />
-						: <PageView sidebarCollapsed={isSidebarCollapsed} />}
+						: <Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner size={20} /></div>}>
+							<PageView sidebarCollapsed={isSidebarCollapsed} />
+						</Suspense>}
 			</TabPanel>
 		</section>
 	);

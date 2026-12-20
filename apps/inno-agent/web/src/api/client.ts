@@ -34,6 +34,27 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
 	return res.json() as Promise<T>;
 }
 
+/** Fetch a bounded binary same-origin API response without parsing it as JSON. */
+export async function apiFetchBlob(path: string, maxBytes?: number): Promise<Blob> {
+	const res = await fetch(`${BASE_URL}${path}`, { credentials: "same-origin" });
+	if (!res.ok) {
+		notifyUnauthorized(res);
+		const body = await res.json().catch(() => ({}));
+		throw new ApiError(res.status, (body as Record<string, string>).error || res.statusText, body as Record<string, unknown>);
+	}
+	const contentLength = res.headers.get("Content-Length");
+	const declaredSize = contentLength === null ? null : Number(contentLength);
+	if (maxBytes !== undefined && declaredSize !== null && Number.isFinite(declaredSize) && declaredSize > maxBytes) {
+		void res.body?.cancel().catch(() => {});
+		throw new ApiError(413, "Response exceeds the binary size limit");
+	}
+	const blob = await res.blob();
+	if (maxBytes !== undefined && blob.size > maxBytes) {
+		throw new ApiError(413, "Response exceeds the binary size limit");
+	}
+	return blob;
+}
+
 /** Reject with `message` if the promise doesn't settle within `ms`. */
 export function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
 	let timer: ReturnType<typeof setTimeout> | undefined;

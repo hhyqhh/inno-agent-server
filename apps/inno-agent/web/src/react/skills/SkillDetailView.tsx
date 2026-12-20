@@ -24,9 +24,9 @@ import {
 } from "lucide-react";
 import { skillsStore } from "../../stores/skills-store.js";
 import { skillRawUrl } from "../../api/skills.js";
-import type { SkillDisplayCopy, SkillInfo } from "../../types/skills.js";
+import type { SkillInfo } from "../../types/skills.js";
 import type { WorkspaceFileDetail, WorkspaceFileKind, WorkspaceTreeNode } from "../../types/workspace.js";
-import { injectRestrictedHead, INTERACTIVE_PREVIEW_CSP } from "../../utils/sanitize-markup.js";
+import { injectRestrictedHead, INTERACTIVE_PREVIEW_CSP, RESTRICTED_PREVIEW_CSP } from "../../utils/sanitize-markup.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../../i18n/skill-descriptions.js";
 import { extractSkillVersion, resolveSkillRelativePath, stripSkillFrontmatter } from "../../utils/skill-markdown.js";
 import { useStoreSnapshot } from "../hooks.js";
@@ -37,8 +37,8 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 	Switch,
-	WorkingLogo,
 } from "../ui/index.js";
+import { WorkingLogo } from "../chat/WorkingLogo.js";
 import { LazyCodeEditor } from "../LazyCodeEditor.js";
 import { LazyMarkdownEditor } from "../LazyMarkdownEditor.js";
 import { FileName } from "../FileName.js";
@@ -114,11 +114,50 @@ function fileIcon(name: string, isDir: boolean, isOpen = false) {
 	return <File size={14} />;
 }
 
+const SKILL_HTML_SCRIPT_HINT_RE = /<script\b|\bon[a-z]+\s*=|javascript:/i;
+
 function SkillHtmlPreview({ file }: { file: WorkspaceFileDetail }) {
-	// Omit allow-same-origin and inject restrictive CSP so untrusted skill HTML
-	// cannot access window.top or make network requests.
-	const html = injectRestrictedHead(file.content ?? "", INTERACTIVE_PREVIEW_CSP);
-	return <iframe className="h-full w-full border-0 bg-[var(--inno-surface)]" sandbox="allow-scripts" srcDoc={html} title={file.name} />;
+	const { t } = useTranslation();
+	const raw = file.content ?? "";
+	const hasScripts = useMemo(() => SKILL_HTML_SCRIPT_HINT_RE.test(raw), [raw]);
+	const [interactivePath, setInteractivePath] = useState<string | null>(null);
+	const currentKey = `${file.path}\0${raw.length}`;
+	const interactive = interactivePath === currentKey;
+	// Default to script-less `sandbox=""` + RESTRICTED_PREVIEW_CSP; require
+	// explicit user opt-in before enabling `allow-scripts`.
+	const html = useMemo(
+		() => injectRestrictedHead(raw, interactive ? INTERACTIVE_PREVIEW_CSP : RESTRICTED_PREVIEW_CSP),
+		[interactive, raw],
+	);
+	return (
+		<div className="flex h-full min-h-0 flex-col">
+			{hasScripts ? (
+				<div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-3 py-1.5 text-xs text-[var(--inno-text-muted)]">
+					<span>
+						{interactive
+							? t("preview.htmlScriptsEnabled", "已在隔离沙盒中启用脚本（无网络/宿主访问权限）")
+							: t("preview.htmlScriptsBlocked", "安全预览已默认禁用脚本，如需交互请手动启用")}
+					</span>
+					<button
+						type="button"
+						className="sd-sheet-btn sd-sheet-btn--outlined"
+						onClick={() => setInteractivePath(interactive ? null : currentKey)}
+					>
+						{interactive
+							? t("preview.disableScripts", "停用脚本")
+							: t("preview.enableScripts", "启用脚本")}
+					</button>
+				</div>
+			) : null}
+			<iframe
+				key={interactive ? "interactive" : "restricted"}
+				className="min-h-0 w-full flex-1 border-0 bg-[var(--inno-surface)]"
+				sandbox={interactive ? "allow-scripts" : ""}
+				srcDoc={html}
+				title={file.name}
+			/>
+		</div>
+	);
 }
 
 function SkillTreeNodes({
@@ -234,7 +273,11 @@ function SkillFileBody({
 	if (file.kind === "pdf") {
 		return (
 			<div className="sd-viewport">
-				<iframe className="h-full w-full border-0 bg-[var(--inno-surface)]" src={file.url ?? skillRawUrl(skillName, file.path)} title={file.name} />
+				<iframe
+					className="h-full w-full border-0 bg-[var(--inno-surface)]"
+					src={file.url ?? skillRawUrl(skillName, file.path)}
+					title={file.name}
+				/>
 			</div>
 		);
 	}
@@ -269,20 +312,20 @@ function SkillFileBody({
 
 export function SkillDetailView({
 	skill,
-	displayCopy,
 	onBack,
 	onUse,
 	onRequestDelete,
 }: {
 	skill: SkillInfo;
-	displayCopy?: SkillDisplayCopy;
 	onBack: () => void;
 	onUse: () => void;
 	onRequestDelete: () => void;
 }) {
 	const { t, i18n } = useTranslation();
-	const friendlyName = getFriendlySkillName(skill.name, i18n.language, displayCopy);
-	const friendlyDescription = getFriendlySkillDescription(skill.name, i18n.language, displayCopy) || t("skills.noDescription");
+	const friendlyName = getFriendlySkillName(skill.name, i18n.language);
+	const friendlyDescription = getFriendlySkillDescription(skill.name, i18n.language)
+		|| skill.description
+		|| t("skills.noDescription");
 	const category = skill.category ?? "";
 
 	const state = useStoreSnapshot(skillsStore, () => ({

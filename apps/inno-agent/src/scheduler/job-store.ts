@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import { stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { appendJsonl, readJson, readJsonlTail, writeJson, ensureDir } from "../storage/file-store.js";
@@ -98,8 +97,6 @@ export abstract class JobStore {
 			id: job.id ?? `job_${randomUUID().slice(0, 8)}`,
 			name: job.name ?? "Untitled job",
 			cron: job.cron ?? "0 9 * * *",
-			runAt: job.runAt,
-			delivery: job.delivery,
 			timezone,
 			enabled,
 			channel: job.channel,
@@ -108,7 +105,7 @@ export abstract class JobStore {
 			runtime: job.runtime,
 			prompt: job.prompt ?? "",
 			lastRunAt: job.lastRunAt,
-			nextRunAt: enabled ? (job.runAt ?? job.nextRunAt ?? computeNextRunAt(job.cron ?? "0 9 * * *", timezone)) : undefined,
+			nextRunAt: enabled ? (job.nextRunAt ?? computeNextRunAt(job.cron ?? "0 9 * * *", timezone)) : undefined,
 			lastStatus: job.lastStatus,
 			lastError: job.lastError,
 			runCount: job.runCount ?? 0,

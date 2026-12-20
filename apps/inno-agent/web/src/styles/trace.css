@@ -345,39 +345,86 @@
 }
 
 .inno-question-card-header--collapsible {
-	border-radius: 8px 8px 0 0;
+	border-radius: 16px 16px 0 0;
 }
 
-.inno-question-card-header--collapsible .inno-ui-button {
-	border-radius: 8px 8px 0 0;
+.inno-question-card-header--collapsible > .inno-ui-button {
+	border-radius: 16px 16px 0 0;
 }
 
-.inno-question-card-header .inno-question-collapse-icon {
-	width: 16px;
-	min-width: 16px;
-	height: 22px;
-	min-height: 22px;
+.inno-question-card-header .inno-question-collapse-icon,
+.inno-question-card-header .inno-question-collapse-icon[aria-expanded="true"],
+.inno-question-card-header .inno-question-collapse-icon:hover:not(:disabled),
+.inno-question-card-header .inno-question-collapse-icon:active:not(:disabled) {
+	width: 20px;
+	min-width: 20px;
+	height: 20px;
+	min-height: 20px;
 	padding: 0;
-	border-radius: 4px;
+	border: 0;
+	border-radius: 999px;
 	background: transparent;
 	box-shadow: none;
+	color: var(--inno-text-subtle);
+}
+
+.inno-question-card-header .inno-question-collapse-icon:hover:not(:disabled) {
+	color: var(--inno-text);
 }
 
 .inno-question-card-header .inno-question-index-tabs .inno-ui-tabs__trigger {
-	min-width: 22px;
-	min-height: 22px;
-	padding: 0 6px;
+	min-width: 20px;
+	min-height: 20px;
+	padding: 0 5px;
 	justify-content: center;
 	border-radius: 6px;
+	background: transparent;
+	color: var(--inno-text-subtle);
 	font-size: var(--inno-font-size-body-xs);
 	line-height: 1;
 	font-variant-numeric: tabular-nums;
 }
 
+.inno-question-card-header .inno-question-index-tabs .inno-ui-tabs__trigger:hover:not(:disabled) {
+	background: transparent;
+	color: var(--inno-text);
+}
+
 .inno-question-card-header .inno-question-index-tabs .inno-ui-tabs__trigger[aria-selected="true"],
 .inno-question-card-header .inno-question-index-tabs .inno-ui-tabs__trigger[aria-selected="true"]:hover:not(:disabled) {
-	background: var(--inno-accent-soft);
-	color: var(--inno-accent);
+	background: transparent;
+	color: var(--inno-text);
+	font-weight: 600;
+}
+
+.inno-question-card-header .inno-question-header-tabs {
+	gap: 14px;
+}
+
+.inno-question-card-header .inno-question-header-tabs .inno-ui-tabs__trigger {
+	min-height: 24px;
+	padding: 2px 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	font-size: var(--inno-font-size-body-sm);
+	font-weight: 500;
+}
+
+.inno-question-card-header .inno-question-header-tabs .inno-ui-tabs__trigger::after {
+	display: none;
+}
+
+.inno-question-card-header .inno-question-header-tabs .inno-ui-tabs__trigger:hover:not(:disabled) {
+	background: transparent;
+	color: var(--inno-text);
+}
+
+.inno-question-card-header .inno-question-header-tabs .inno-ui-tabs__trigger[aria-selected="true"],
+.inno-question-card-header .inno-question-header-tabs .inno-ui-tabs__trigger[aria-selected="true"]:hover:not(:disabled) {
+	background: transparent;
+	color: var(--inno-text);
 	font-weight: 600;
 }
 
@@ -848,32 +895,18 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	pointer-events: none;
-	color: transparent;
-	/* High-contrast highlight sweep: light theme washes muted text toward surface
-	   brightness (--inno-background); dark theme sweeps bright --inno-text highlight. */
-	background-image: linear-gradient(105deg,
-		transparent 30%,
-		color-mix(in srgb, var(--inno-background) 78%, transparent) 50%,
-		transparent 70%);
-	background-position: 140% 0;
-	background-size: 240% 100%;
-	background-repeat: no-repeat;
-	background-clip: text;
-	-webkit-background-clip: text;
-	-webkit-text-fill-color: transparent;
+	/* Match the source opacity pulse while avoiding an extra compositor hint. */
+	color: color-mix(in srgb, var(--inno-background) 78%, transparent);
 	font: inherit;
 	line-height: inherit;
 	white-space: inherit;
 	overflow-wrap: inherit;
 	word-break: inherit;
-	animation: inno-trace-shimmer 2.4s linear infinite;
+	animation: inno-trace-shimmer 1.8s ease-in-out infinite;
 }
 
 :root[data-theme="dark"] .inno-trace-title-shimmer {
-	background-image: linear-gradient(105deg,
-		transparent 30%,
-		color-mix(in srgb, var(--inno-text) 85%, transparent) 50%,
-		transparent 70%);
+	color: color-mix(in srgb, var(--inno-text) 85%, transparent);
 }
 
 .inno-latest-row {
@@ -887,6 +920,7 @@
 }
 
 .inno-latest-button {
+	position: relative;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -903,10 +937,26 @@
 	transition: color var(--inno-dur-fast) var(--inno-ease-out), background-color var(--inno-dur-fast) var(--inno-ease-out), border-color var(--inno-dur-fast) var(--inno-ease-out);
 }
 
+.inno-latest-button[data-active="true"] {
+	border-color: transparent;
+}
+
 .inno-latest-button:hover {
 	border-color: var(--inno-border-strong);
 	background: var(--inno-surface-muted);
 	color: var(--inno-text);
+}
+
+.inno-latest-button[data-active="true"]:hover {
+	border-color: transparent;
+}
+
+.inno-latest-ring {
+	position: absolute;
+	inset: -1px;
+	display: grid;
+	place-items: center;
+	pointer-events: none;
 }
 
 @keyframes inno-trace-spin {
@@ -914,8 +964,8 @@
 }
 
 @keyframes inno-trace-shimmer {
-	0% { background-position: 140% 0; }
-	65%, 100% { background-position: -140% 0; }
+	0%, 100% { opacity: 0.14; }
+	50% { opacity: 0.92; }
 }
 
 @keyframes inno-mermaid-loading-spin {
@@ -944,7 +994,12 @@
 		color: var(--inno-accent);
 	}
 	.inno-trace-title-shimmer {
-		background: none;
+		opacity: 0;
+	}
+	.inno-latest-ring :is(svg, circle) {
+		animation: none;
+	}
+	.inno-latest-ring circle:last-child {
+		stroke-dasharray: 25 75;
 	}
 }
-

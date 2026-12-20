@@ -1,30 +1,41 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LayoutGroup } from "motion/react";
 import { useTranslation } from "react-i18next";
 import { appStore, pageFromSearch, type AppPage, type WorkspaceMode } from "../stores/app-store.js";
 import { settingsStore } from "../stores/settings-store.js";
-import { themeStore } from "../stores/theme-store.js";
-import { DesktopWindowResizeHandles } from "./DesktopWindowResizeHandles.js";
-import { DesktopCloseConfirmModal } from "./DesktopCloseConfirmModal.js";
+import { themeStore, type ThemeId } from "../stores/theme-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { chatStore } from "../stores/chat-store.js";
+import { workspaceStore } from "../stores/workspace-store.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { ChatCenter } from "./ChatCenter.js";
-import type { ConversationSearchTarget } from "./chat/chat-scroll.js";
+import { FeaturePage } from "./FeaturePage.js";
 import { SessionSidebar, startNewChat } from "./SessionSidebar.js";
 import { WorkspacePanel } from "./WorkspacePanel.js";
-import { PanelToggles } from "./PanelToggles.js";
-import { SettingsOverlay } from "./settings/SettingsOverlay.js";
+import { WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
+import { DesktopWindowChrome } from "./DesktopWindowChrome.js";
+import { scheduleIdlePagePreload } from "./page-prefetch.js";
+import { NoticeHost, PromptHost, pushNotice } from "./ui/index.js";
 import {
 	CHAT_ONLY_BP,
 	CHAT_BASELINE_WIDTH,
 	DESKTOP_SIDEBAR_RAIL_WIDTH,
-	canPinDesktopSidebar,
 	fitPanelLayout,
+	getMaximumSidebarWidth,
 	getSidebarLayoutWidth,
+	hasWorkbenchSidebar,
 	WORKSPACE_DEFAULT_WIDTH,
 } from "../stores/app-layout.js";
+import {
+	getNavigationAvailability,
+	initializeNavigationHistory,
+	NAVIGATION_HISTORY_CHANGE_EVENT,
+	type NavigationAvailability,
+} from "../stores/navigation-history.js";
+
+const SettingsOverlay = lazy(() => import("./settings/SettingsOverlay.js").then((module) => ({ default: module.SettingsOverlay })));
 
 let initializationPromise: Promise<void> | null = null;
 
@@ -38,10 +49,39 @@ function initializeApp(): Promise<void> {
 	return initializationPromise;
 }
 
-function MainApp() {
+/** Open the existing workspace surface, or create its first start page. */
+function ensureWorkspaceOpenSurface(): void {
+	const hasFiles = workspaceStore.previewTabs.length > 0 || Boolean(workspaceStore.streamingPreview);
+	if (!hasFiles) {
+		workspaceStore.setActiveSurface("preview");
+		workspaceStore.openStartPage();
+		return;
+	}
+	if (workspaceStore.activeSurface !== "preview") workspaceStore.setActiveSurface("preview");
+}
+
+/** Keep session changes from leaving an empty workspace covering the chat. */
+function reconcileWorkspaceSurface(hasOpenConversation: boolean): void {
+	if (appStore.workspaceMode === "collapsed") return;
+	if (appStore.workspaceMode === "full" && workspaceStore.activeSurface === "conversation" && hasOpenConversation) return;
+	if (workspaceStore.previewTabs.length > 0 || workspaceStore.streamingPreview) {
+		if (workspaceStore.activeSurface !== "conversation") workspaceStore.setActiveSurface("preview");
+		return;
+	}
+	workspaceStore.setActiveSurface("preview");
+	appStore.setWorkspaceMode("collapsed");
+}
+
+export function App() {
 	const { t } = useTranslation();
-	const [workspaceNarrowHint, setWorkspaceNarrowHint] = useState(false);
-	const workspaceHintTimerRef = useRef<number | null>(null);
+	const [workbenchLayout, setWorkbenchLayout] = useState(() => hasWorkbenchSidebar(window.innerWidth, false));
+	const [workspaceResizing, setWorkspaceResizing] = useState(false);
+	const [sidebarResizing, setSidebarResizing] = useState(false);
+	const [desktopHeaderHost, setDesktopHeaderHost] = useState<HTMLDivElement | null>(null);
+	const setDesktopHeaderHostRef = useCallback((host: HTMLDivElement | null) => {
+		setDesktopHeaderHost((current) => current === host ? current : host);
+	}, []);
+	const [navigation, setNavigation] = useState<NavigationAvailability>({ canGoBack: false, canGoForward: false });
 	const showWorkspaceNarrowHint = useCallback(() => {
 		pushNotice({
 			id: "workspace-narrow-hint",
@@ -57,14 +97,43 @@ function MainApp() {
 		sidebarCollapsed: appStore.sidebarCollapsed,
 		sidebarWidth: appStore.sidebarWidth,
 		workspaceMode: appStore.workspaceMode,
-		workspaceWidth: appStore.workspaceWidth,
 	}));
+	const appLayoutRef = useRef<HTMLDivElement | null>(null);
 	useEffect(() => {
-		void initializeApp();
+		let previousWidth = appStore.workspaceWidth;
+		return appStore.on("change", () => {
+			const nextWidth = appStore.workspaceWidth;
+			if (nextWidth === previousWidth) return;
+			previousWidth = nextWidth;
+			appLayoutRef.current?.style.setProperty("--inno-workspace-width", `${nextWidth}px`);
+		});
+	}, []);
+
+	const currentSessionId = useStoreSnapshot(sessionsStore, () => sessionsStore.currentSessionId);
+	const hasOpenConversation = useStoreSnapshot(sessionsStore, () => Boolean(sessionsStore.currentSessionId) && !sessionsStore.isWelcomeView);
+	useEffect(() => {
+		reconcileWorkspaceSurface(hasOpenConversation);
+	}, [currentSessionId, hasOpenConversation]);
+	const showNewChatControl = workbenchLayout && app.page === "chat" && app.sidebarCollapsed && currentSessionId !== null;
+
+	useEffect(() => {
+		let cancelled = false;
+		let notified = false;
+		let frameId = 0;
+		let cancelIdlePreload: (() => void) | null = null;
+		const notifyReady = () => {
+			if (cancelled || notified) return;
+			notified = true;
+			cancelIdlePreload = scheduleIdlePagePreload();
+		};
+		const fallbackTimer = window.setTimeout(notifyReady, 1800);
+		void initializeApp().finally(() => {
+			if (cancelled || notified) return;
+			frameId = window.requestAnimationFrame(() => notifyReady());
+		});
 		const updateNavigation = () => setNavigation(getNavigationAvailability());
 		const onPopState = () => {
 			updateNavigation();
-			// Restore the main-area page from the URL (back/forward navigation).
 			appStore.setPage(pageFromSearch(window.location.search), "none");
 			const sessionId = new URL(window.location.href).searchParams.get("session");
 			if (!sessionId) sessionsStore.showWelcomeFromHistory();
@@ -75,6 +144,10 @@ function MainApp() {
 		initializeNavigationHistory();
 		updateNavigation();
 		return () => {
+			cancelled = true;
+			window.clearTimeout(fallbackTimer);
+			if (frameId) window.cancelAnimationFrame(frameId);
+			cancelIdlePreload?.();
 			window.removeEventListener(NAVIGATION_HISTORY_CHANGE_EVENT, updateNavigation);
 			window.removeEventListener("popstate", onPopState);
 		};
@@ -93,25 +166,15 @@ function MainApp() {
 		};
 	}, []);
 
-	// Load settings once at boot so Simple Mode (tab hiding) is
-	// available app-wide before the user ever opens the Settings panel.
 	useEffect(() => {
 		void settingsStore.load();
-		// After settings load, sync theme from backend if it differs from local.
-		// localStorage is the instant source (FOWT prevention); backend keeps
-		// theme consistent across devices.
 		const unsubscribe = settingsStore.on("change", () => {
-			const remote = settingsStore.settings?.ui?.theme;
-			if (remote && remote !== themeStore.preference) {
-				themeStore.apply(remote);
-			}
+			const remote = settingsStore.settings?.ui?.theme as ThemeId | undefined;
+			if (remote && remote !== themeStore.current) themeStore.apply(remote);
 		});
 		return unsubscribe;
 	}, []);
 
-	// Re-arm live connections when a backgrounded page returns. Mobile browsers
-	// suspend timers and kill in-flight streams/sockets while hidden, so both
-	// the chat SSE stream gets a resume hook.
 	useEffect(() => {
 		const onResume = () => {
 			if (document.visibilityState !== "visible") return;
@@ -127,37 +190,22 @@ function MainApp() {
 		};
 	}, []);
 
-	const [windowExpanding, setWindowExpanding] = useState<{
-		side: WindowExpansionSide;
-		chatWidth?: number;
-		splitLeft?: number;
-		shellMainWidth?: number;
-	} | null>(null);
-
-	// At narrow widths keep the icon rail but fold the optional Chat panel so it
-	// cannot squeeze the conversation. Browser sizing retains its old breakpoint.
-	// We intentionally do not restore either column when the window widens again;
-	// reopening a panel is an explicit user action. Also refit an open workspace
-	// panel when the window narrows so chat is never squeezed beside an oversized preview.
+	// Above 960px the persistent 52px rail and optional resizable sidebar form
+	// the workbench. At the breakpoint the same mounted surfaces become a drawer
+	// and a full-width workspace instead of being destroyed and recreated.
 	useEffect(() => {
 		let previousWidth = window.innerWidth;
 		const enforceChatOnly = () => {
-			const sidebarBreakpoint = isDesktopWindow
-				? CHAT_BASELINE_WIDTH + getSidebarLayoutWidth(false, true, appStore.sidebarWidth) - 1 : CHAT_ONLY_BP;
-			if (window.innerWidth > sidebarBreakpoint) return;
-			if (!appStore.sidebarCollapsed) {
-				appStore.setSidebarCollapsed(true);
-			}
-			// Desktop fitting owns the preview minimum (including its 52px rail).
-			// Reusing the browser breakpoint here closed a still-fitting preview
-			// before that owner could downgrade it to the narrow split.
-			if (!isDesktopWindow && window.innerWidth <= CHAT_ONLY_BP && appStore.workspaceMode !== "collapsed") {
-				appStore.setWorkspaceMode("collapsed");
+			if (window.innerWidth > CHAT_ONLY_BP) return;
+			if (!appStore.sidebarCollapsed) appStore.setSidebarCollapsed(true);
+			if (appStore.workspaceMode === "half" || appStore.workspaceMode === "quarter") {
+				appStore.setWorkspaceMode("full");
 			}
 		};
 		const fitCurrentLayout = () => {
 			if (appStore.page !== "chat") return;
-			if (isDesktopWindow && !appStore.sidebarCollapsed
+			const hasRail = hasWorkbenchSidebar(window.innerWidth, false);
+			if (hasRail && !appStore.sidebarCollapsed
 				&& window.innerWidth < CHAT_BASELINE_WIDTH + getSidebarLayoutWidth(false, true, appStore.sidebarWidth)) {
 				appStore.setSidebarCollapsed(true);
 			}
@@ -168,29 +216,21 @@ function MainApp() {
 				appStore.sidebarCollapsed,
 				currentMode,
 				appStore.workspaceWidth,
-				isDesktopWindow,
+				hasRail,
 				appStore.sidebarWidth,
 			);
 			if (!fitted) {
 				appStore.setWorkspaceMode("collapsed");
 				return;
 			}
-			if (fitted.sidebarCollapsed !== appStore.sidebarCollapsed) {
-				appStore.setSidebarCollapsed(fitted.sidebarCollapsed);
-			}
-			if (fitted.workspaceMode !== appStore.workspaceMode) {
-				appStore.setWorkspaceMode(fitted.workspaceMode);
-			}
-			if (fitted.workspaceWidth !== appStore.workspaceWidth) {
-				appStore.setWorkspaceWidth(fitted.workspaceWidth);
-			}
+			if (fitted.sidebarCollapsed !== appStore.sidebarCollapsed) appStore.setSidebarCollapsed(fitted.sidebarCollapsed);
+			if (fitted.workspaceMode !== appStore.workspaceMode) appStore.setWorkspaceMode(fitted.workspaceMode);
+			if (fitted.workspaceWidth !== appStore.workspaceWidth) appStore.setWorkspaceWidth(fitted.workspaceWidth, undefined, false);
 		};
 		const onResize = () => {
 			if (previousWidth === window.innerWidth) return;
 			previousWidth = window.innerWidth;
-			// Do not fight an in-flight programmatic window expansion that has
-			// already revealed the target panel into the growing window edge.
-			if (isProgrammaticWindowExpanding()) return;
+			setWorkbenchLayout(hasWorkbenchSidebar(previousWidth, false));
 			enforceChatOnly();
 			fitCurrentLayout();
 		};
@@ -198,261 +238,189 @@ function MainApp() {
 		fitCurrentLayout();
 		window.addEventListener("resize", onResize);
 		return () => window.removeEventListener("resize", onResize);
-	}, [app.page, isDesktopWindow]);
-
-	const openPresetPanels = useCallback(async () => {
-		if (isNarrow) {
-			// No room for a split layout: open the preview as a full-screen overlay.
-			appStore.setRightPanelTab("preview");
-			appStore.setWorkspaceMode("full");
-			return;
-		}
-		const previewWidth = WORKSPACE_DEFAULT_WIDTH;
-		if (appStore.workspaceMode === "full") {
-			// Full mode overlays the chat; start from the normal split state before
-			// making room for both optional columns.
-			appStore.setWorkspaceMode("collapsed");
-		}
-
-		if (appStore.sidebarCollapsed) {
-			appStore.setSidebarCollapsed(false);
-		}
-
-		// Do not force the sidebar closed here: setWorkspaceMode below already
-		// collapses it if (and only if) that is what makes the panel fit.
-		appStore.setRightPanelTab("preview");
-		appStore.setWorkspaceWidth(previewWidth);
-		appStore.setWorkspaceMode("half");
-	}, [isNarrow]);
+	}, [app.page]);
 
 	useEffect(() => {
-		if (!isDirectNarrowMode || !app.sidebarCollapsed || (app.page !== "chat" && app.page !== "notebook")) {
-			setSidebarOverlayOpen(false);
-		}
-	}, [app.page, app.sidebarCollapsed, isDirectNarrowMode]);
-
-	useEffect(() => {
-		if (!sidebarOverlayOpen) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape" || event.defaultPrevented) return;
-			event.preventDefault();
-			setSidebarOverlayOpen(false);
+		const viewport = window.visualViewport;
+		if (!viewport) return;
+		let lastHeight = -1;
+		const apply = () => {
+			if (viewport.scale !== 1) return;
+			const nextHeight = Math.round(viewport.height);
+			if (nextHeight === lastHeight) return;
+			lastHeight = nextHeight;
+			document.documentElement.style.setProperty("--inno-viewport-height", `${nextHeight}px`);
 		};
-		const onResize = () => {
-			if (!isDirectNarrowMode) return;
-			const canPin = appStore.workspaceMode === "collapsed" || appStore.workspaceMode === "full"
-				? canPinDesktopSidebar(window.innerWidth, appStore.sidebarWidth)
-				: fitPanelLayout(
-					window.innerWidth,
-					false,
-					appStore.workspaceMode,
-					appStore.workspaceWidth,
-					true,
-					appStore.sidebarWidth,
-				)?.sidebarCollapsed === false;
-			if (canPin) {
-				setSidebarOverlayOpen(false);
-				appStore.setSidebarCollapsed(false);
-			}
-		};
-		window.addEventListener("keydown", onKeyDown);
-		window.addEventListener("resize", onResize);
+		apply();
+		viewport.addEventListener("resize", apply);
+		viewport.addEventListener("scroll", apply);
 		return () => {
-			window.removeEventListener("keydown", onKeyDown);
-			window.removeEventListener("resize", onResize);
+			viewport.removeEventListener("resize", apply);
+			viewport.removeEventListener("scroll", apply);
+			document.documentElement.style.removeProperty("--inno-viewport-height");
 		};
-	}, [isDirectNarrowMode, sidebarOverlayOpen]);
+	}, []);
+
+	const openSidebar = useCallback(() => {
+		if (workbenchLayout) {
+			appStore.setSidebarWidth(Math.min(appStore.sidebarWidth, getMaximumSidebarWidth(window.innerWidth)));
+		}
+		appStore.setSidebarCollapsed(false);
+	}, [workbenchLayout]);
+	const toggleSidebar = useCallback(() => {
+		if (appStore.sidebarCollapsed) openSidebar();
+		else appStore.setSidebarCollapsed(true);
+	}, [openSidebar]);
 
 	const openFilePreview = useCallback(async (minimumWidth: number) => {
-		setSidebarOverlayOpen(false);
-		// Full mode is already the reading surface; selecting another file should
-		// not unexpectedly return the user to a split layout.
 		if (appStore.workspaceMode === "full") return;
-		// Electron can grow its native window before choosing a split layout.
-		// The narrow-browser shortcut previously skipped that expansion entirely.
-		if (isNarrow && !isDesktopWindow) {
+		if (!workbenchLayout) {
 			appStore.setWorkspaceMode("full");
 			return;
 		}
 		const previewWidth = appStore.workspaceMode === "collapsed"
 			? minimumWidth
 			: Math.max(minimumWidth, appStore.workspaceWidth);
-		// Do not force the sidebar closed here: setWorkspaceWidth/setWorkspaceMode
-		// below already collapse it if (and only if) that is what makes the panel fit.
 		appStore.setWorkspaceWidth(previewWidth);
 		appStore.setWorkspaceMode("half");
-	}, [isNarrow]);
+		if (appStore.workspaceMode === "collapsed") appStore.setWorkspaceMode("full");
+	}, [workbenchLayout]);
 
 	const setWorkspaceMode = useCallback((mode: WorkspaceMode) => {
-		// A new maximize/restore action starts with the existing file preview;
-		// conversation selection belongs only to the current fullscreen view.
-		workspaceStore.setActiveSurface("preview");
 		if (mode === "collapsed" || app.workspaceMode !== "collapsed") {
+			if (workspaceStore.activeSurface === "conversation") workspaceStore.setActiveSurface("preview");
 			appStore.setWorkspaceMode(mode);
-			if (isDirectNarrowMode && mode !== "collapsed" && mode !== "full" && appStore.workspaceMode === "full") {
-				showWorkspaceNarrowHint();
-			}
 			return;
 		}
-		if (isDirectNarrowMode) {
-			setSidebarOverlayOpen(false);
-			const requestedWidth = Math.max(app.workspaceWidth, WORKSPACE_DEFAULT_WIDTH);
-			if (appStore.workspaceWidth < requestedWidth) appStore.setWorkspaceWidth(requestedWidth);
-			ensureWorkspaceOpenSurface();
-			appStore.setWorkspaceMode(mode);
-			// In direct narrow-window mode, open the workspace full-width when a split cannot fit.
-			if (appStore.workspaceMode === "collapsed") {
-				appStore.setWorkspaceMode("full");
-			}
-			return;
-		}
-		void (async () => {
-			// Opening the file area is a deliberate transition into the split
-			// workspace view. Restore the reference width when an older saved
-			// value is only wide enough for the narrow single-pane fallback.
-			const requestedWidth = Math.max(app.workspaceWidth, WORKSPACE_DEFAULT_WIDTH);
-			// Do not force the sidebar closed here: setWorkspaceMode below already
-			// collapses it if (and only if) that is what makes the panel fit, and
-			// otherwise leaves the layout untouched instead of collapsing for nothing.
-			if (appStore.workspaceWidth < requestedWidth) appStore.setWorkspaceWidth(requestedWidth);
-			workspaceStore.openStartPage();
-			appStore.setWorkspaceMode(mode);
-			// The layout fitter can refuse the split when the viewport is too
-			// narrow; a clickable button that silently does nothing is worse than
-			// an explicit hint.
-			if (appStore.workspaceMode === "collapsed") showWorkspaceNarrowHint();
-		})();
+		const requestedWidth = Math.max(appStore.workspaceWidth, WORKSPACE_DEFAULT_WIDTH);
+		if (appStore.workspaceWidth < requestedWidth) appStore.setWorkspaceWidth(requestedWidth);
+		ensureWorkspaceOpenSurface();
+		appStore.setWorkspaceMode(mode);
+		if (appStore.workspaceMode === "collapsed") showWorkspaceNarrowHint();
 	}, [app.workspaceMode, showWorkspaceNarrowHint]);
 	const toggleWorkspace = useCallback(() => {
 		setWorkspaceMode(app.workspaceMode === "collapsed" ? "half" : "collapsed");
 	}, [app.workspaceMode, setWorkspaceMode]);
 	const setWorkspaceWidth = useCallback((width: number) => appStore.setWorkspaceWidth(width), []);
-	const toggleSidebar = useCallback(() => appStore.toggleSidebar(), []);
 
-	// Feature pages occupy the whole center column; the right workspace panel is
-	// a chat-only surface. Its mode/width state is preserved (not mutated) so
-	// returning to chat restores the exact previous layout.
+	const openPresetPanels = useCallback(async () => {
+		if (!workbenchLayout) {
+			appStore.setRightPanelTab("preview");
+			appStore.setWorkspaceMode("full");
+			return;
+		}
+		if (appStore.workspaceMode === "full") appStore.setWorkspaceMode("collapsed");
+		if (appStore.sidebarCollapsed) openSidebar();
+		appStore.setRightPanelTab("preview");
+		appStore.setWorkspaceWidth(WORKSPACE_DEFAULT_WIDTH);
+		ensureWorkspaceOpenSurface();
+		appStore.setWorkspaceMode("half");
+	}, [openSidebar, workbenchLayout]);
+
 	const chatVisible = app.page === "chat";
-	const notebookVisible = app.page === "notebook";
-	const desktopSidebarPage = chatVisible || notebookVisible;
 	const layoutWorkspaceMode = chatVisible ? app.workspaceMode : "collapsed";
-	const workspacePanel = <WorkspacePanel
-		mode={app.workspaceMode}
-		width={app.workspaceWidth}
-		merged={isDesktopWindow}
-		showFileTree={!isDesktopWindow}
-		showTerminalToggle={!isDesktopWindow}
-		onModeChange={setWorkspaceMode}
-		onWidthChange={setWorkspaceWidth}
-		onResizingChange={setWorkspaceResizing}
-		onPreviewFile={openFilePreview}
-	/>;
+	const workspaceSurface = useStoreSnapshot(workspaceStore, () => workspaceStore.activeSurface);
+	const browserFullscreen = !workbenchLayout && layoutWorkspaceMode === "full";
+	const browserConversation = browserFullscreen && hasOpenConversation && workspaceSurface === "conversation";
+	const chatElement = useMemo(() => {
+		if (!chatVisible) return undefined;
+		const props = {
+			onOpenPresetPanels: openPresetPanels,
+			onPreviewFile: openFilePreview,
+			desktopHeaderHost: workbenchLayout ? desktopHeaderHost : undefined,
+		};
+		return <ChatCenter {...props} />;
+	}, [chatVisible, desktopHeaderHost, openFilePreview, openPresetPanels, workbenchLayout]);
+	const workspaceTabsElement = useMemo(() => (
+		workbenchLayout ? <WorkspacePreviewTabs resizing={workspaceResizing || sidebarResizing} /> : undefined
+	), [workbenchLayout, workspaceResizing, sidebarResizing]);
+	const workspacePanel = useMemo(() => {
+		const props = {
+			mode: app.workspaceMode,
+			width: appStore.workspaceWidth,
+			merged: workbenchLayout,
+			showFileTree: !workbenchLayout,
+			showTerminalToggle: false,
+			conversationVisible: browserConversation,
+			onModeChange: setWorkspaceMode,
+			onWidthChange: setWorkspaceWidth,
+			onResizingChange: setWorkspaceResizing,
+			onPreviewFile: openFilePreview,
+		};
+		return <WorkspacePanel {...props} />;
+	}, [app.workspaceMode, browserConversation, openFilePreview, setWorkspaceMode, setWorkspaceWidth, workbenchLayout]);
 
 	return (
 		<LayoutGroup id="inno-workbench">
-			<DesktopWindowResizeHandles disabled={isMacFullScreen} />
 			<InnoDndProvider>
 				<div
-					className={`app-layout app-layout--browser app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${layoutWorkspaceMode}`}
-					style={{ "--inno-workspace-width": `${app.workspaceWidth}px` } as React.CSSProperties}
+					ref={appLayoutRef}
+					data-workspace-conversation={browserConversation || undefined}
+					className={`app-layout app-layout--${workbenchLayout ? "desktop" : "browser"}${workbenchLayout ? " app-layout--browser-workbench" : ""}${chatVisible ? " app-layout--chat" : app.page === "notebook" ? " app-layout--notebook" : ""} app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${layoutWorkspaceMode}`}
+					style={{
+						"--inno-workspace-width": `${appStore.workspaceWidth}px`,
+						"--sidebar-rail-w": `${DESKTOP_SIDEBAR_RAIL_WIDTH}px`,
+						"--sidebar-content-w": `min(${app.sidebarWidth}px, calc(100vw - ${DESKTOP_SIDEBAR_RAIL_WIDTH + 8}px))`,
+					} as React.CSSProperties}
 				>
 					<SessionSidebar
 						onResizingChange={setSidebarResizing}
 						onPreviewFile={openFilePreview}
 						collapsed={app.sidebarCollapsed}
-						overlayOpen={sidebarOverlayOpen}
-						onDismissOverlay={() => setSidebarOverlayOpen(false)}
-						isDesktopWindow={isDesktopWindow}
-						onOpenSearch={openSearch}
-						workspaceContent={isDesktopWindow && chatVisible ? workspacePanel : undefined}
-						chatContent={isDesktopWindow && chatVisible
-							? <ChatCenter onPreviewFile={openFilePreview} desktopHeaderHost={desktopHeaderHost} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} />
-							: undefined}
-						notebookContent={isDesktopWindow && notebookVisible
-							? <Suspense fallback={<PageSkeleton page="notebook" />}><Notebook desktopManagedSidebar /></Suspense>
-							: undefined}
+						isDesktopWindow={false}
+						workbenchSidebar={workbenchLayout}
+						onExpandSidebar={openSidebar}
+						workspaceContent={chatVisible ? workspacePanel : undefined}
+						chatContent={chatElement}
 					/>
-					{isDesktopWindow && desktopSidebarPage ? null : chatVisible ? (
-						<ChatCenter onPreviewFile={openFilePreview} terminalControl={desktopTerminalControl} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} />
-					) : (
-						<FeaturePage page={app.page as Exclude<AppPage, "chat">} isDesktopWindow={isDesktopWindow} />
-					)}
-					{chatVisible ? (
-						<WorkspacePanel
-							mode={app.workspaceMode}
-							width={app.workspaceWidth}
-							showTerminalToggle={!isDesktopWindow || !currentSessionId}
-							onModeChange={setWorkspaceMode}
-							onWidthChange={setWorkspaceWidth}
-							onPreviewFile={openFilePreview}
-						/>
+					{!chatVisible ? (
+						<FeaturePage page={app.page as Exclude<AppPage, "chat">} isDesktopWindow={workbenchLayout} />
 					) : null}
-					<PanelToggles
+					<DesktopWindowChrome
 						showWorkspaceControl={chatVisible}
-						showSidebarControl={desktopSidebarPage}
+						showSidebarControl={chatVisible || !workbenchLayout}
+						workbenchLayout={workbenchLayout}
 						showNewChatControl={showNewChatControl}
 						showChatHeader={chatVisible}
-						showPageDragHeader={isDesktopWindow && notebookVisible}
-						pageTitle={isDesktopWindow && notebookVisible && app.sidebarCollapsed ? t("notebook.title") : undefined}
+						showPageDragHeader={false}
+						pageTitle={undefined}
+						pageTitleCount={undefined}
 						hasOpenConversation={hasOpenConversation}
-						isDesktopWindow={isDesktopWindow}
-						terminalControl={desktopTerminalControl}
-						workspaceTabs={<WorkspacePreviewTabs resizing={workspaceResizing || sidebarResizing} />}
+						workspaceTabs={workspaceTabsElement}
 						workspaceMode={app.workspaceMode}
 						workspaceFullLabel={t("workspace.full")}
 						workspaceRestoreLabel={t("workspace.half")}
 						onWorkspaceModeChange={setWorkspaceMode}
-						sidebarCollapsed={app.sidebarCollapsed && !sidebarOverlayOpen}
+						sidebarCollapsed={app.sidebarCollapsed}
 						newChatLabel={t("nav.newChat")}
 						sidebarExpandLabel={t("sidebar.expandSidebar")}
 						sidebarCollapseLabel={t("sidebar.collapseSidebar")}
 						workspaceCollapsed={app.workspaceMode === "collapsed"}
+						workspaceOpenLabel={t("workspace.openWorkspace")}
+						workspaceCollapseLabel={t("workspace.collapseWorkspace")}
+						backLabel={t("common.back")}
+						forwardLabel={t("common.forward")}
+						canNavigateBack={navigation.canGoBack}
+						canNavigateForward={navigation.canGoForward}
+						onHeaderHostChange={setDesktopHeaderHostRef}
 						onToggleSidebar={toggleSidebar}
 						onNewChat={startNewChat}
 						onNavigateBack={() => window.history.back()}
 						onNavigateForward={() => window.history.forward()}
 						onToggleWorkspace={toggleWorkspace}
 					/>
-					{/* Only browser drawers need a dismiss scrim. Electron keeps its
-						desktop sidebar below the scrim's layer even at narrow widths,
-						so rendering it there would cover the sidebar and block clicks. */}
-					{!isDesktopWindow && isNarrow && !app.sidebarCollapsed ? (
+					{!workbenchLayout && !app.sidebarCollapsed ? (
 						<div
 							className="app-layout-scrim"
 							aria-hidden="true"
 							onClick={() => appStore.setSidebarCollapsed(true)}
 						/>
 					) : null}
-					{isDesktopWindow && sidebarOverlayOpen ? (
-						<div
-							className="app-layout-desktop-sidebar-scrim"
-							aria-hidden="true"
-							onClick={() => setSidebarOverlayOpen(false)}
-						/>
-					) : null}
 				</div>
 			</InnoDndProvider>
 			{app.settingsOpen ? <Suspense fallback={null}><SettingsOverlay /></Suspense> : null}
-			{searchOpen ? <Suspense fallback={null}><SearchPanel onClose={() => setSearchOpen(false)} onNavigate={navigateFromSearch} /></Suspense> : null}
-			<DesktopCloseConfirmModal />
 			<NoticeHost />
 			<PromptHost />
 		</LayoutGroup>
 	);
-}
-
-function SearchWindow() {
-	const close = useCallback(() => window.innoDesktop?.closeSearchWindow(), []);
-	const navigate = useCallback((result: SearchResult) => window.innoDesktop?.openSearchResult(result), []);
-	const macTitlebarInset = new URL(window.location.href).searchParams.get("macTitlebar") === "1";
-	return (
-		<Suspense fallback={null}>
-			<SearchPanel standalone macTitlebarInset={macTitlebarInset} onClose={close} onNavigate={navigate} />
-		</Suspense>
-	);
-}
-
-export function App() {
-	const isSearchWindow = Boolean(window.innoDesktop) && new URL(window.location.href).searchParams.get("window") === "search";
-	return isSearchWindow ? <SearchWindow /> : <MainApp />;
 }

@@ -813,6 +813,12 @@
 	max-height: 100% !important;
 }
 
+.inno-markdown-content-block--mermaid .inno-mermaid-chart-svg-frame {
+	min-height: 0;
+	pointer-events: none;
+	background: transparent;
+}
+
 .inno-markdown-content-block--mermaid .inno-mermaid-source {
 	min-height: 20rem;
 	max-height: none;

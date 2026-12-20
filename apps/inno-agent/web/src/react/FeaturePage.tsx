@@ -6,7 +6,6 @@ import {
 	CheckInCardSkeleton,
 	JobsListSkeleton,
 	LearnerBodySkeleton,
-	PluginsBodySkeleton,
 	Skeleton,
 	SkillsBodySkeleton,
 	WORKBENCH_PAGE_CONTAINER_CLASS,
@@ -45,25 +44,7 @@ export function PageSkeleton({ page }: { page: FeaturePageId }) {
 								<Skeleton className="h-8 w-20 rounded-full" />
 							</div>
 						</div>
-						<SkillsBodySkeleton variant="library" />
-					</div>
-				</div>
-			);
-		case "plugins":
-			return (
-				<div className={WORKBENCH_PAGE_SCROLL_CLASS}>
-					<div className={WORKBENCH_PAGE_CONTAINER_CLASS} role="status" aria-busy="true">
-						<div className={WORKBENCH_PAGE_TOPBAR_CLASS}>
-							<div className="flex items-center gap-6">
-								<Skeleton className="h-5 w-20" />
-								<Skeleton className="h-5 w-16" />
-							</div>
-							<div className="flex items-center gap-2">
-								<Skeleton className="h-8 w-[220px] rounded-full" />
-								<Skeleton className="h-8 w-8 rounded-full" />
-							</div>
-						</div>
-						<PluginsBodySkeleton />
+						<SkillsBodySkeleton variant="mine" />
 					</div>
 				</div>
 			);
@@ -135,13 +116,13 @@ export function PageSkeleton({ page }: { page: FeaturePageId }) {
 	}
 }
 
-function PageContent({ page }: { page: FeaturePageId }) {
+function PageContent({ page, isDesktopWindow }: { page: FeaturePageId; isDesktopWindow: boolean }) {
 	// The app owns one drag-drop context shared by the workbench and the
 	// workspace panel, so page transitions never register a second HTML5 backend.
 	const dndManager = useDragDropManager();
 	switch (page) {
 		case "notebook":
-			return <Notebook />;
+			return <Notebook desktopManagedSidebar={isDesktopWindow} />;
 		case "skills":
 			return <SkillsPanel dndManager={dndManager} />;
 		case "learner":
@@ -166,7 +147,7 @@ export function FeaturePage({ page, isDesktopWindow = false }: { page: FeaturePa
 			<div className="inno-feature-page-panel inno-desktop-panel-surface min-h-0 flex-1">
 				<div className="inno-feature-page-scroll inno-stable-scroll h-full min-h-0 overflow-y-auto">
 					<Suspense fallback={<PageSkeleton page={page} />}>
-						<PageContent page={page} />
+						<PageContent page={page} isDesktopWindow={isDesktopWindow} />
 					</Suspense>
 				</div>
 			</div>

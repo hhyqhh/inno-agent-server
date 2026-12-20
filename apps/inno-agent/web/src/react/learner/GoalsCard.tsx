@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Sparkles, Target, X } from "lucide-react";
-import { suggestGoalCriteria } from "../../api/learner.js";
+import { Check, Target, X } from "lucide-react";
 import { learnerStore } from "../../stores/learner-store.js";
 import type { GoalType, LearningGoal } from "../../types/learner.js";
 import {
@@ -15,7 +14,6 @@ import {
 	SelectOption,
 	SelectTrigger,
 	SelectValue,
-	Spinner,
 	Textarea,
 } from "../ui/index.js";
 import {
@@ -161,29 +159,8 @@ export function NewGoalDialog({
 	const [type, setType] = useState<GoalType>("skill");
 	const [priorityTier, setPriorityTier] = useState<PriorityTier>("high");
 	const [criteriaText, setCriteriaText] = useState("");
-	const [generating, setGenerating] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-
-	async function handleGenerateCriteria() {
-		const trimmed = title.trim();
-		if (!trimmed) {
-			setError("请先填写「想学什么」，再让 AI 生成达成标准");
-			return;
-		}
-		setGenerating(true);
-		setError(null);
-		try {
-			const list = await suggestGoalCriteria(trimmed, type);
-			if (list.length > 0) {
-				setCriteriaText(list.join("\n"));
-			}
-		} catch (err) {
-			setError(err instanceof Error ? err.message : String(err));
-		} finally {
-			setGenerating(false);
-		}
-	}
 
 	async function handleSave() {
 		setSaving(true);
@@ -276,23 +253,12 @@ export function NewGoalDialog({
 				</div>
 
 				<div className="space-y-1.5">
-					<div className="flex items-center justify-between gap-2">
-						<label htmlFor="learner-goal-criteria" className="block text-xs font-medium text-[var(--inno-text)]">
-							{t("profile.goals.successCriteria")}{" "}
-							<span className="font-normal text-[var(--inno-text-subtle)]">
-								{t("profile.goals.successCriteriaHint")}
-							</span>
-						</label>
-						<Button
-							variant="ghost"
-							size="xs"
-							disabled={generating || saving}
-							onClick={() => void handleGenerateCriteria()}
-						>
-							{generating ? <Spinner size={12} /> : <Sparkles size={12} />}
-							{generating ? "生成中…" : "AI 辅助生成"}
-						</Button>
-					</div>
+					<label htmlFor="learner-goal-criteria" className="block text-xs font-medium text-[var(--inno-text)]">
+						{t("profile.goals.successCriteria")}{" "}
+						<span className="font-normal text-[var(--inno-text-subtle)]">
+							{t("profile.goals.successCriteriaHint")}
+						</span>
+					</label>
 					<Textarea
 						id="learner-goal-criteria"
 						rows={3}

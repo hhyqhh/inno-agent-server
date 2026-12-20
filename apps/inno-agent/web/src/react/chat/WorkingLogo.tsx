@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import { useReducedMotion } from "motion/react";
 
 const CYCLE_DURATION_MS = 4400;
@@ -139,6 +139,137 @@ function makeCubicBezier(x1: number, y1: number, x2: number, y2: number): (t: nu
 
 const EASE_STANDARD = makeCubicBezier(0.4, 0, 0.2, 1);
 const EASE_LIFTOFF = makeCubicBezier(0.22, 1, 0.36, 1);
+
+function lerp(a: number, b: number, t: number): number {
+	return a + (b - a) * t;
+}
+
+function drawQuad(ctx: CanvasRenderingContext2D, a: QuadCurve, b: QuadCurve, t: number): void {
+	ctx.beginPath();
+	ctx.moveTo(lerp(a[0], b[0], t), lerp(a[1], b[1], t));
+	ctx.quadraticCurveTo(
+		lerp(a[2], b[2], t),
+		lerp(a[3], b[3], t),
+		lerp(a[4], b[4], t),
+		lerp(a[5], b[5], t),
+	);
+	ctx.stroke();
+}
+
+function drawFrame(
+	ctx: CanvasRenderingContext2D,
+	progress: number,
+	color: string,
+	scaleX: number,
+	scaleY: number,
+	animate: boolean,
+): void {
+	ctx.setTransform(1, 0, 0, 1, 0, 0);
+	ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+	ctx.setTransform(scaleX, 0, 0, scaleY, -VIEW_X * scaleX, -VIEW_Y * scaleY);
+
+	let morph = 0;
+	if (animate) {
+		if (progress < 0.34) morph = 0;
+		else if (progress < 0.48) morph = EASE_STANDARD((progress - 0.34) / 0.14);
+		else if (progress < 0.84) morph = 1;
+		else if (progress < 0.98) morph = 1 - EASE_STANDARD((progress - 0.84) / 0.14);
+		else morph = 0;
+	}
+
+	ctx.globalCompositeOperation = "source-over";
+	ctx.globalAlpha = 1;
+	ctx.strokeStyle = color;
+	ctx.fillStyle = color;
+	ctx.lineCap = "round";
+	ctx.lineJoin = "round";
+	ctx.lineWidth = 11;
+	for (const [ia, ai] of MAIN_STROKES) drawQuad(ctx, ia, ai, morph);
+
+	let barFrom = BAR_IA;
+	let barTo = BAR_IA;
+	let barT = 0;
+	let barOpacity = 1;
+	if (animate) {
+		if (progress < 0.34) {
+			barFrom = BAR_IA; barTo = BAR_IA; barT = 0; barOpacity = 1;
+		} else if (progress < 0.41) {
+			const u = (progress - 0.34) / 0.07;
+			barFrom = BAR_IA; barTo = BAR_MID; barT = EASE_STANDARD(u); barOpacity = 1 - u;
+		} else if (progress < 0.48) {
+			const u = (progress - 0.41) / 0.07;
+			barFrom = BAR_MID; barTo = BAR_AI; barT = EASE_STANDARD(u); barOpacity = u;
+		} else if (progress < 0.84) {
+			barFrom = BAR_AI; barTo = BAR_AI; barT = 0; barOpacity = 1;
+		} else if (progress < 0.91) {
+			const u = (progress - 0.84) / 0.07;
+			barFrom = BAR_AI; barTo = BAR_MID; barT = EASE_STANDARD(u); barOpacity = 1 - u;
+		} else if (progress < 0.98) {
+			const u = (progress - 0.91) / 0.07;
+			barFrom = BAR_MID; barTo = BAR_IA; barT = EASE_STANDARD(u); barOpacity = u;
+		}
+	}
+	if (barOpacity > 0.01) {
+		ctx.lineWidth = 8;
+		ctx.globalAlpha = barOpacity;
+		drawQuad(ctx, barFrom, barTo, barT);
+	}
+	if (!animate) return;
+
+	ctx.globalCompositeOperation = "destination-out";
+	ctx.globalAlpha = 1;
+	ctx.beginPath();
+	let hasActiveParticles = false;
+	for (const p of PARTICLES) {
+		if (progress <= p.t1 || progress >= p.t4) continue;
+		hasActiveParticles = true;
+		let er = 0;
+		if (progress < p.t2) er = p.er * EASE_STANDARD((progress - p.t1) / (p.t2 - p.t1));
+		else if (progress < p.t3) er = p.er;
+		else er = p.er * (1 - EASE_STANDARD((progress - p.t3) / (p.t4 - p.t3)));
+		if (er > 0.2) {
+			ctx.moveTo(p.x + er, p.y);
+			ctx.arc(p.x, p.y, er, 0, Math.PI * 2);
+		}
+	}
+	if (hasActiveParticles) ctx.fill();
+	if (!hasActiveParticles) return;
+
+	ctx.globalCompositeOperation = "source-over";
+	for (const p of PARTICLES) {
+		if (progress <= p.t1 || progress >= p.t4) continue;
+		let px: number;
+		let py: number;
+		let opacity: number;
+		let radius: number;
+		if (progress < p.t2) {
+			const u = (progress - p.t1) / (p.t2 - p.t1);
+			const posU = EASE_LIFTOFF(u);
+			const stdU = EASE_STANDARD(u);
+			px = lerp(p.x, p.xm, posU);
+			py = lerp(p.y, p.ym, posU);
+			opacity = 0.95 * stdU;
+			radius = lerp(p.r0, p.r1, stdU);
+		} else if (progress < p.t3) {
+			const u = EASE_STANDARD((progress - p.t2) / (p.t3 - p.t2));
+			px = lerp(p.xm, p.xe, u);
+			py = lerp(p.ym, p.ye, u);
+			opacity = lerp(0.95, 0.55, u);
+			radius = lerp(p.r1, p.r2, u);
+		} else {
+			const u = EASE_STANDARD((progress - p.t3) / (p.t4 - p.t3));
+			px = lerp(p.xe, p.x, u);
+			py = lerp(p.ye, p.y, u);
+			opacity = lerp(0.55, 0, u);
+			radius = lerp(p.r2, p.r0, u);
+		}
+		if (opacity <= 0.01 || radius <= 0.1) continue;
+		ctx.globalAlpha = opacity;
+		ctx.beginPath();
+		ctx.arc(px, py, radius, 0, Math.PI * 2);
+		ctx.fill();
+	}
+}
 
 /** Animated curved-ribbon /A <-> AI morphing mark with lightweight stardust dissolve. */
 export function WorkingLogo({ className = "" }: { className?: string }) {

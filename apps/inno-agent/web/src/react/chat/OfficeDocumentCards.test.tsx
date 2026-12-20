@@ -12,7 +12,6 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); document.documentElement.rem
 describe.each(["light", "dark"])("final Office cards in %s theme", (theme) => {
 	it("shows each document type and opens only after a click", async () => {
 		document.documentElement.setAttribute("data-theme", theme);
-		vi.stubGlobal("innoDesktop", undefined);
 		const onOpen = vi.fn();
 		const files = [
 			{ path: "docs/report.docx", workspaceId: "owner", kind: "doc" as const, type: "Word" },
@@ -24,10 +23,9 @@ describe.each(["light", "dark"])("final Office cards in %s theme", (theme) => {
 		expect(onOpen).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByRole("button", { name: "report.docx" }));
 		expect(onOpen).toHaveBeenCalledExactlyOnceWith(files[0]);
-		fireEvent.keyDown(screen.getAllByRole("button", { name: "打开方式" })[1]!, { key: "Enter" });
-		fireEvent.click(await screen.findByRole("menuitem", { name: "在文件预览中打开（默认）" }));
+		fireEvent.click(screen.getByRole("button", { name: "slides.pptx" }));
 		expect(onOpen).toHaveBeenLastCalledWith(files[1]);
-		fireEvent.click(screen.getAllByRole("button", { name: "打开" })[2]!);
+		fireEvent.click(screen.getByRole("button", { name: "budget.xlsx" }));
 		expect(onOpen).toHaveBeenLastCalledWith(files[2]);
 	});
 });

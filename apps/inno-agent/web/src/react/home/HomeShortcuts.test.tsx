@@ -3,14 +3,12 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { homeShortcutsStore } from "../../stores/home-shortcuts-store.js";
 import { sessionsStore } from "../../stores/sessions-store.js";
-import { TooltipProvider } from "../ui/index.js";
 import { HomeShortcuts } from "./HomeShortcuts.js";
 import { ChatWelcome } from "../chat/ChatWelcome.js";
 
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh-CN" } }),
 }));
-vi.mock("../terminal/TerminalDrawer.js", () => ({ TerminalDrawer: () => null }));
 vi.mock("../../api/jobs.js", () => ({ listJobs: vi.fn(async () => []) }));
 
 beforeAll(() => {
@@ -81,7 +79,6 @@ describe("chat welcome shortcuts", () => {
 		expect(onSelect).not.toHaveBeenCalled();
 
 		fireEvent.click(screen.getByRole("button", { name: "home.addCard" }));
-		expect(screen.getByText("home.groupOverview")).toBeTruthy();
 		expect(screen.getByText("home.groupWorkspaces")).toBeTruthy();
 
 		fireEvent.change(screen.getByPlaceholderText("home.searchCards"), { target: { value: "non-existent-xyz" } });
@@ -109,61 +106,12 @@ describe("chat welcome shortcuts", () => {
 		expect(screen.queryByRole("button", { name: "home.editWorkspace" })).toBeNull();
 	});
 
-	it("shows a tooltip with the workspace purpose when present", () => {
-		homeShortcutsStore.update([
-			{ key: "workspace:ws-with-purpose", size: "standard" },
-			{ key: "workspace:ws-plain", size: "standard" },
-		]);
-		const workspaces = [
-			{
-				id: "ws-with-purpose",
-				name: "Math Prep",
-				purpose: "Prepare grade-5 math lesson plans and quizzes",
-				relPath: "math-prep",
-				createdAt: "2026-11-20T00:00:00.000Z",
-				updatedAt: "2026-11-28T00:00:00.000Z",
-				isTemp: false,
-			},
-			{
-				id: "ws-plain",
-				name: "Plain Space",
-				relPath: "plain",
-				createdAt: "2026-11-20T00:00:00.000Z",
-				updatedAt: "2026-11-28T00:00:00.000Z",
-				isTemp: false,
-			},
-		];
-
-		render(
-			<TooltipProvider delayDuration={0}>
-				<HomeShortcuts workspaces={workspaces} selectedId={null} onSelect={vi.fn()} onEdit={vi.fn()} onCreate={vi.fn()} />
-			</TooltipProvider>,
-		);
-
-		fireEvent.focus(screen.getByRole("button", { name: /Math Prep/ }));
-		expect(screen.getByRole("tooltip").textContent).toContain("Prepare grade-5 math lesson plans and quizzes");
-
-		fireEvent.blur(screen.getByRole("button", { name: /Math Prep/ }));
-		fireEvent.focus(screen.getByRole("button", { name: /Plain Space/ }));
-		expect(screen.queryByRole("tooltip")).toBeNull();
-	});
-
-	it("merges privateSkillNames onto wide workspace cards", () => {
-		homeShortcutsStore.update([{ key: "workspace:ws-priv", size: "wide" }]);
-		const workspaces = [
-			{
-				id: "ws-priv",
-				name: "Teaching Webpage",
-				relPath: "teaching-webpage",
-				createdAt: "2026-11-20T00:00:00.000Z",
-				updatedAt: "2026-11-28T00:00:00.000Z",
-				isTemp: false,
-				privateSkillNames: ["interactive-webpage"],
-			},
-		];
-
-		render(<HomeShortcuts workspaces={workspaces} selectedId={null} onSelect={vi.fn()} onEdit={vi.fn()} onCreate={vi.fn()} />);
-		expect(screen.getByRole("button", { name: "interactive-webpage" })).toBeTruthy();
+	it("defines source folder gradient tokens on the SVG for portaled dialogs", async () => {
+		const homeCss = await readFile("apps/inno-agent/web/src/react/home/home.css", "utf8");
+		const folderSvg = homeCss.match(/\.inno-home-folder-svg\s*\{([^}]*)\}/)?.[1] ?? "";
+		expect(folderSvg).toContain("--inno-home-folder-top:");
+		expect(folderSvg).toContain("--inno-home-folder-bot:");
+		expect(folderSvg).toContain("--inno-home-folder-back:");
 	});
 
 	it("lets wrapped workspace content and the recent session contribute to the card height", async () => {

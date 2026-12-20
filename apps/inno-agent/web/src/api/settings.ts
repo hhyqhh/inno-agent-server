@@ -12,14 +12,6 @@ export async function switchBackendModel(provider: string, model: string): Promi
 	});
 }
 
-/** Set the thinking level a model's conversation turns use; `null` clears it back to the model's default. */
-export async function setModelThinkingLevel(provider: string, model: string, level: InnoThinkingLevel | null): Promise<{ provider: string; model: string; chatThinkingLevel?: InnoThinkingLevel }> {
-	return apiFetch<{ provider: string; model: string; chatThinkingLevel?: InnoThinkingLevel }>("/api/settings/thinking-level", {
-		method: "POST",
-		body: JSON.stringify({ provider, model, level }),
-	});
-}
-
 export async function upsertProvider(payload: UpsertProviderRequest): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings/providers", {
 		method: "PUT",

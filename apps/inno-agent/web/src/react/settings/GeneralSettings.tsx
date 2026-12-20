@@ -1,10 +1,9 @@
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { themeStore, THEME_IDS, THEME_PREVIEW_COLORS } from "../../stores/theme-store.js";
 import { settingsStore } from "../../stores/settings-store.js";
 import { setLocale } from "../../i18n/index.js";
 import { useStoreSnapshot } from "../hooks.js";
-import { SettingsSection, SettingsCard, SettingsRow } from "./primitives.js";
+import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow } from "./primitives.js";
 import { Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Switch, Button } from "../ui/index.js";
 
 function ThemePicker() {
@@ -25,7 +24,7 @@ function ThemePicker() {
 						disabled={state.preference === "system"}
 						onClick={() => void themeStore.save(id)}
 					>
-						<span className="h-4 w-4 rounded-full border border-[var(--inno-border-strong)]" style={{ backgroundColor: THEME_PREVIEW_COLORS[id] }} />
+						<span className="h-3.5 w-3.5 rounded-full border border-[var(--inno-border-strong)]" style={{ backgroundColor: THEME_PREVIEW_COLORS[id] }} />
 						{t(`settings.themeOptions.${id}`)}
 					</Button>
 				);
@@ -37,22 +36,21 @@ function ThemePicker() {
 function FollowSystemToggle() {
 	const { t } = useTranslation();
 	const followsSystem = useStoreSnapshot(themeStore, () => themeStore.preference === "system");
-	return <Switch
-		checked={followsSystem}
-		aria-label={t("settings.followSystem")}
-		onChange={(enabled) => void themeStore.save(enabled ? "system" : themeStore.current)}
-	/>;
+	return (
+		<Switch
+			checked={followsSystem}
+			aria-label={t("settings.followSystem")}
+			onChange={(enabled) => void themeStore.save(enabled ? "system" : themeStore.current)}
+		/>
+	);
 }
 
 function LanguageSelect() {
 	const { t, i18n } = useTranslation();
 	return (
-		<Select
-			value={i18n.language}
-			onValueChange={(value) => setLocale(value as "zh-CN" | "en")}
-		>
-			<SelectTrigger className="text-xs" aria-label={t("settings.language")}><SelectValue /></SelectTrigger>
-			<SelectContent>
+		<Select value={i18n.language} onValueChange={(value) => setLocale(value as "zh-CN" | "en")}>
+			<SelectTrigger className="min-w-28 text-xs" aria-label={t("settings.language")}><SelectValue /></SelectTrigger>
+			<SelectContent align="end">
 				<SelectOption value="zh-CN" label={t("settings.languageOptions.zh-CN")} />
 				<SelectOption value="en" label={t("settings.languageOptions.en")} />
 			</SelectContent>
@@ -79,33 +77,40 @@ function MarkdownMathToggle() {
 
 export function GeneralSettings() {
 	const { t } = useTranslation();
-	const isDesktopWindow = typeof window !== "undefined" && Boolean(window.innoDesktop);
 	return (
-		<>
-			<SettingsSection title={t("settings.tabs.general")} description={t("settings.sections.general.desc", "外观与语言偏好")}>
-			<SettingsCard className="space-y-4">
-				<SettingsRow
-					label={t("settings.theme")}
-					description={t("settings.sections.general.themeDesc", "选择界面配色主题")}
-					control={<ThemePicker />}
-				/>
-				<SettingsRow label={t("settings.followSystem")} description={t("settings.followSystemDesc")} control={<FollowSystemToggle />} />
-			</SettingsCard>
-			<SettingsCard>
-				<SettingsRow
-					label={t("settings.language")}
-					description={t("settings.sections.general.languageDesc", "切换界面显示语言")}
-					control={<LanguageSelect />}
-				/>
-			</SettingsCard>
-			<SettingsCard>
-				<SettingsRow
-					label={t("settings.markdownMath.title")}
-					description={t("settings.markdownMath.description")}
-					control={<MarkdownMathToggle />}
-				/>
-			</SettingsCard>
-			</SettingsSection>
-		</>
+		<SettingsSection
+			title={t("settings.tabs.general")}
+			description={t("settings.sections.general.desc", "外观、语言与应用基础偏好")}
+		>
+			<SettingsGroup title={t("settings.groups.appearance", "外观与语言")}>
+				<SettingsCard divided>
+					<SettingsRow
+						label={t("settings.theme")}
+						description={t("settings.sections.general.themeDesc", "选择界面配色主题")}
+						control={<ThemePicker />}
+					/>
+					<SettingsRow
+						label={t("settings.followSystem")}
+						description={t("settings.followSystemDesc")}
+						control={<FollowSystemToggle />}
+					/>
+					<SettingsRow
+						label={t("settings.language")}
+						description={t("settings.sections.general.languageDesc", "切换界面显示语言")}
+						control={<LanguageSelect />}
+					/>
+				</SettingsCard>
+			</SettingsGroup>
+
+			<SettingsGroup title={t("settings.groups.appAndFormatting", "应用与排版")}>
+				<SettingsCard divided>
+					<SettingsRow
+						label={t("settings.markdownMath.title")}
+						description={t("settings.markdownMath.description")}
+						control={<MarkdownMathToggle />}
+					/>
+				</SettingsCard>
+			</SettingsGroup>
+		</SettingsSection>
 	);
 }

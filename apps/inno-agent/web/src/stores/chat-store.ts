@@ -1,6 +1,9 @@
 import { EventEmitter } from "./event-emitter.js";
 import { streamChat, abortChat, getChatStatus, streamSessionEvents, submitChatQuestion, submitChatPermission, formatQuestionnaireAsPrompt } from "../api/chat.js";
-import type { ChatImageRef } from "../api/chat.js";
+import type { ChatImageRef, ChatQueueItem } from "../api/chat.js";
+import { ApiError } from "../api/client.js";
+import { stopJobRun } from "../api/jobs.js";
+import { getSession } from "../api/sessions.js";
 import type { ChatAttachments, ChatMessage, ChatStreamEvent, ChatToolRecord, ChatTraceStep, PendingPermission, PendingQuestion, PermissionDecisionKind, QuestionnaireResult, StreamEventEnvelope, StreamSnapshot, WorkspaceFileChange } from "../types/chat.js";
 import { notebookStore } from "./notebook-store.js";
 import { appStore } from "./app-store.js";
@@ -171,6 +174,7 @@ const STREAM_STALE_AFTER_RESUME_MS = 10_000;
  */
 export interface SessionsStoreBridge {
 	readonly currentSessionId: string | null;
+	readonly sessions?: ReadonlyArray<{ id: string }>;
 	deleteSession?(id: string): Promise<void>;
 	refreshUntilTopic?(sessionId: string): Promise<void>;
 	clearPendingQuestionFlag?(sessionId: string): void;
@@ -222,6 +226,10 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 	 *  would resurrect a resolved question. */
 	private optimisticQuestionToolIds = new Set<string>();
 	canReconnect = false;
+	/** Late-bound by sessions-store after both singletons have been constructed. */
+	bindSessionsBridge(bridge: SessionsStoreBridge): void {
+		registerSessionsStoreBridge(bridge);
+	}
 	/** Set when another session's turn is holding the shared queue (either
 	 *  actively streaming while this turn is queued, or parked on a question
 	 *  card awaiting explicit takeover confirmation). */
@@ -237,7 +245,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 	private queueRefreshId = 0;
 	private pendingSendBySession = new Map<string, {
 		prompt: string;
-		images?: InlineImage[];
+		images?: ChatImageRef[];
 		sessionId: string;
 		attachments?: ChatAttachments;
 		blocking: { sessionId: string; turnId: string; questionPending: boolean };
@@ -316,9 +324,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		this.emit("change", undefined);
 
 		try {
-			const stream = options?.takeover
-				? streamChat(prompt, targetSessionId, owner.clientRequestId, controller.signal, images, attachments, options)
-				: streamChat(prompt, targetSessionId, owner.clientRequestId, controller.signal, images, attachments);
+			const stream = streamChat(prompt, targetSessionId, owner.clientRequestId, controller.signal, images, attachments);
 			for await (const envelope of stream) {
 				await this._handleStreamEnvelope(owner, envelope);
 			}
@@ -618,40 +624,57 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 	}
 
 	async refreshQueue(): Promise<void> {
-		if (typeof getChatQueue !== "function") return;
 		const refreshId = ++this.queueRefreshId;
-		try {
-			const res = await getChatQueue();
-			if (refreshId !== this.queueRefreshId) return;
-			const active = Array.isArray(res?.active) ? res.active : [];
-			const queueChanged = active.length !== this.chatQueue.length || active.some((item, index) => {
-				const previous = this.chatQueue[index];
-				return item.sessionId !== previous.sessionId || item.turnId !== previous.turnId || item.status !== previous.status
-					|| item.questionPending !== previous.questionPending || item.promptPreview !== previous.promptPreview || item.createdAt !== previous.createdAt;
-			});
-			if (queueChanged) this.chatQueue = active;
-			const blockerResolved = Boolean(this.queueBlocker && this.currentSessionContext && this.pendingSendBySession.has(this.currentSessionContext)
-				&& !active.some((item) => item.turnId === this.queueBlocker?.turnId));
-			const blockerChanged = blockerResolved !== this.blockerResolved;
-			this.blockerResolved = blockerResolved;
-
-			// The active queue drops aborted and failed turns as well. Only the
-			// registry's confirmed completions can produce a success badge.
-			this.latestCompletedTurns = new Map((res.completed ?? []).map(({ sessionId, turnId }) => [sessionId, turnId]));
-			const completed = new Set(this.backgroundCompletedSessionIds);
-			for (const { sessionId } of active) completed.delete(sessionId);
-			for (const [sessionId, turnId] of this.latestCompletedTurns) {
-				if (sessionId === sessionsBridge?.currentSessionId) this.seenCompletedTurns.set(sessionId, turnId);
-				if (this.seenCompletedTurns.get(sessionId) === turnId) completed.delete(sessionId);
-				else completed.add(sessionId);
+		const sessionIds = new Set<string>(this.chatQueue.map((item) => item.sessionId));
+		for (const session of sessionsBridge?.sessions ?? []) sessionIds.add(session.id);
+		if (this.currentSessionContext) sessionIds.add(this.currentSessionContext);
+		if (this.activeOwner) sessionIds.add(this.activeOwner.sessionId);
+		if (sessionsBridge?.currentSessionId) sessionIds.add(sessionsBridge.currentSessionId);
+		if (this.queueBlocker) sessionIds.add(this.queueBlocker.sessionId);
+		const snapshots = await Promise.all([...sessionIds].map(async (sessionId) => {
+			try {
+				return (await getChatStatus(sessionId)).stream;
+			} catch {
+				return undefined;
 			}
-			const completionChanged = completed.size !== this.backgroundCompletedSessionIds.size
-				|| [...completed].some((id) => !this.backgroundCompletedSessionIds.has(id));
-			if (completionChanged) this.backgroundCompletedSessionIds = completed;
-			if (queueChanged || blockerChanged || completionChanged) this.emit("change", undefined);
-		} catch {
-			// Ignore transient queue polling failures.
+		}));
+		if (refreshId !== this.queueRefreshId) return;
+		const active: ChatQueueItem[] = snapshots.flatMap((stream) => stream && (stream.status === "queued" || stream.status === "running")
+			? [{
+				sessionId: stream.sessionId,
+				turnId: stream.turnId,
+				status: stream.status,
+				questionPending: Boolean(stream.pendingQuestion),
+				promptPreview: stream.inputSnapshot.prompt.slice(0, 160),
+				createdAt: stream.createdAt,
+			}]
+			: []).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+		const queueChanged = active.length !== this.chatQueue.length || active.some((item, index) => {
+			const previous = this.chatQueue[index];
+			return item.sessionId !== previous?.sessionId || item.turnId !== previous?.turnId || item.status !== previous?.status
+				|| item.questionPending !== previous?.questionPending || item.promptPreview !== previous?.promptPreview || item.createdAt !== previous?.createdAt;
+		});
+		if (queueChanged) this.chatQueue = active;
+		const blockerResolved = Boolean(this.queueBlocker && this.currentSessionContext && this.pendingSendBySession.has(this.currentSessionContext)
+			&& !active.some((item) => item.turnId === this.queueBlocker?.turnId));
+		const blockerChanged = blockerResolved !== this.blockerResolved;
+		this.blockerResolved = blockerResolved;
+
+		const completedTurns = snapshots.flatMap((stream) => stream?.status === "completed"
+			? [{ sessionId: stream.sessionId, turnId: stream.turnId }]
+			: []);
+		this.latestCompletedTurns = new Map(completedTurns.map(({ sessionId, turnId }) => [sessionId, turnId]));
+		const completed = new Set(this.backgroundCompletedSessionIds);
+		for (const { sessionId } of active) completed.delete(sessionId);
+		for (const [sessionId, turnId] of this.latestCompletedTurns) {
+			if (sessionId === sessionsBridge?.currentSessionId) this.seenCompletedTurns.set(sessionId, turnId);
+			if (this.seenCompletedTurns.get(sessionId) === turnId) completed.delete(sessionId);
+			else completed.add(sessionId);
 		}
+		const completionChanged = completed.size !== this.backgroundCompletedSessionIds.size
+			|| [...completed].some((id) => !this.backgroundCompletedSessionIds.has(id));
+		this.backgroundCompletedSessionIds = completed;
+		if (queueChanged || blockerChanged || completionChanged) this.emit("change", undefined);
 	}
 
 	async takeoverQueueBlocker(): Promise<void> {
@@ -685,7 +708,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 			}
 		}
 		if (pending) {
-			await this.send(pending.prompt, pending.images, pending.sessionId, pending.attachments, { takeover: true });
+			await this.send(pending.prompt, pending.images, pending.sessionId, pending.attachments);
 		} else {
 			void this.refreshQueue();
 		}
@@ -1564,6 +1587,10 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 			} else if (response.resumed && pending.restored && !this.activeOwner) {
 				// A durable run resumed from its persisted answer. No SSE remains
 				// after a process restart, so reload the now-committed history.
+				if (this.pendingQuestion?.questionId === questionId) {
+					this.pendingQuestion = null;
+					this.emit("change", undefined);
+				}
 				const { sessionsStore } = await import("./sessions-store.js");
 				await sessionsStore.openSession(sessionId, { historyMode: "none" });
 			}

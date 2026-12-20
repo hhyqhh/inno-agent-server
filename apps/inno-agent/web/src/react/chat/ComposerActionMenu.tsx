@@ -88,7 +88,7 @@ export function ComposerActionMenu({
 	useEffect(() => {
 		const list = listRef.current;
 		const active = list?.querySelector<HTMLElement>('[data-active="true"]');
-		active?.scrollIntoView({ block: "nearest" });
+		active?.scrollIntoView?.({ block: "nearest" });
 	}, [activeIndex]);
 
 	// In `+` mode the menu can be opened while focus is on the `+` button or

@@ -1,45 +1,36 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FolderCode, MessageSquarePlus, Plus, X } from "lucide-react";
-import type { SkillDisplayCopy, SkillInfo, SkillLibraryItem } from "../../types/skills.js";
-import { getSkillContent, getSkillLibraryContent } from "../../api/skills.js";
+import { FolderCode, MessageSquarePlus, X } from "lucide-react";
+import type { SkillInfo } from "../../types/skills.js";
+import { getSkillContent } from "../../api/skills.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../../i18n/skill-descriptions.js";
 import { extractSkillVersion, stripSkillFrontmatter } from "../../utils/skill-markdown.js";
 import { Button, Dialog, IconButton, Switch } from "../ui/index.js";
 import { WorkingLogo } from "../chat/WorkingLogo.js";
-import { SkillCategoryIcon, tileToneFor } from "./SkillRow.js";
-import "@earendil-works/pi-web-ui";
+import { MarkdownArtifact } from "../MarkdownArtifact.js";
+import { SkillBadge } from "./SkillGlyph.js";
 
 export function SkillDetailModal({
 	skill,
-	libraryItem,
-	displayCopy,
-	isImporting,
 	onClose,
 	onToggleEnabled,
 	onUse,
-	onImport,
 	onOpenFiles,
 }: {
 	skill?: SkillInfo | null;
-	libraryItem?: SkillLibraryItem | null;
-	displayCopy?: SkillDisplayCopy;
-	isImporting?: boolean;
 	onClose: () => void;
 	onToggleEnabled?: (enabled: boolean) => void;
 	onUse?: () => void;
-	onImport?: () => void;
 	onOpenFiles?: () => void;
 }) {
 	const { t, i18n } = useTranslation();
-	const target = skill ?? libraryItem;
 	const [rawMarkdown, setRawMarkdown] = useState<string | null>(null);
 	const [isLoadingContent, setIsLoadingContent] = useState(false);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [retryToken, setRetryToken] = useState(0);
 
 	useEffect(() => {
-		if (!target) {
+		if (!skill) {
 			setRawMarkdown(null);
 			setIsLoadingContent(false);
 			setLoadError(null);
@@ -49,15 +40,14 @@ export function SkillDetailModal({
 		setIsLoadingContent(true);
 		setLoadError(null);
 		setRawMarkdown(null);
-		const loader = skill ? getSkillContent(skill.name) : getSkillLibraryContent(target.name);
-		void loader
+		void getSkillContent(skill.name)
 			.then((res) => {
 				if (!cancelled) setRawMarkdown(res.content ?? "");
 			})
 			.catch((err) => {
 				if (!cancelled) {
 					setRawMarkdown(null);
-					setLoadError(err instanceof Error ? err.message : t("skills.loadContentFailed", "加载失败，请重试"));
+					setLoadError(err instanceof Error ? err.message : t("skills.loadContentFailed", "Failed to load, please retry"));
 				}
 			})
 			.finally(() => {
@@ -66,17 +56,18 @@ export function SkillDetailModal({
 		return () => {
 			cancelled = true;
 		};
-	}, [skill?.name, libraryItem?.name, retryToken]);
+	}, [skill?.name, retryToken]);
 
-	if (!target) return null;
+	if (!skill) return null;
 
-	const friendlyName = getFriendlySkillName(target.name, i18n.language, displayCopy);
-	const friendlyDescription = getFriendlySkillDescription(target.name, i18n.language, displayCopy) || t("skills.noDescription");
-	const category = target.category ?? "";
-	const tone = tileToneFor(category);
+	const friendlyName = getFriendlySkillName(skill.name, i18n.language);
+	const friendlyDescription = getFriendlySkillDescription(skill.name, i18n.language)
+		|| skill.description
+		|| t("skills.noDescription");
+	const category = skill.category ?? "";
 	const cleanedMarkdown = rawMarkdown ? stripSkillFrontmatter(rawMarkdown) : "";
 	const version = rawMarkdown ? extractSkillVersion(rawMarkdown) : null;
-	const updatedLabel = skill?.updatedAt
+	const updatedLabel = skill.updatedAt
 		? (() => {
 				const d = new Date(skill.updatedAt);
 				return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString(i18n.language, { year: "numeric", month: "2-digit", day: "2-digit" });
@@ -84,28 +75,22 @@ export function SkillDetailModal({
 		: null;
 	const metaItems: string[] = [];
 	if (category) metaItems.push(t(`categories.${category}`, category));
-	metaItems.push(skill ? t("skills.sourceLocal", "本地已安装") : t("skills.sourceLibrary", "技能库"));
-	if (updatedLabel) metaItems.push(t("skills.updatedAtLabel", { date: updatedLabel, defaultValue: `更新于 ${updatedLabel}` }));
+	metaItems.push(t("skills.sourceLocal", "Installed locally"));
+	if (updatedLabel) metaItems.push(t("skills.updatedAtLabel", { date: updatedLabel, defaultValue: `Updated ${updatedLabel}` }));
 	if (version) metaItems.push(version.startsWith("v") ? version : `v${version}`);
 
 	return (
 		<Dialog
 			label={friendlyName}
 			onClose={onClose}
-			className="m-auto w-[min(600px,calc(100vw-32px))] max-h-[82vh] overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-0 text-[var(--inno-text)] shadow-[var(--inno-shadow-soft)] backdrop:bg-black/30"
+			className="m-auto max-h-[82vh] w-[min(600px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-background)] p-0 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
 		>
 			<div className="flex max-h-[82vh] flex-col">
-				{/* Header */}
 				<div className="flex items-start justify-between gap-3 px-6 pb-3 pt-5">
 					<div className="flex min-w-0 items-center gap-3">
-						<span
-							className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
-							style={{ background: tone.bg, color: tone.fg }}
-						>
-							<SkillCategoryIcon category={category} size={18} />
-						</span>
+						<SkillBadge name={skill.name} category={category} size="md" />
 						<div className="min-w-0">
-							<h3 className="truncate text-base font-semibold leading-snug text-[var(--inno-text)]" title={target.name}>
+							<h3 className="truncate text-base font-semibold leading-snug text-[var(--inno-text)]" title={skill.name}>
 								{friendlyName}
 							</h3>
 							<div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-[var(--inno-text-subtle)]">
@@ -120,13 +105,13 @@ export function SkillDetailModal({
 					</div>
 
 					<div className="flex shrink-0 items-center gap-3 pt-0.5">
-						{skill && onToggleEnabled ? (
+						{onToggleEnabled ? (
 							<label className="flex items-center gap-2 text-xs text-[var(--inno-text-muted)]">
-								<span>{skill.enabled ? t("common.enabled", "已启用") : t("common.disabled", "已禁用")}</span>
+								<span>{skill.enabled ? t("common.enabled", "Enabled") : t("common.disabled", "Disabled")}</span>
 								<Switch
 									checked={skill.enabled}
 									onChange={onToggleEnabled}
-									aria-label={t("skills.toggleEnable", "启用或停用技能")}
+									aria-label={t("skills.toggleEnable", "Enable or disable skill")}
 								/>
 							</label>
 						) : null}
@@ -134,8 +119,8 @@ export function SkillDetailModal({
 							size="xs"
 							variant="ghost"
 							shape="pill"
-							aria-label={t("common.close", "关闭")}
-							title={t("common.close", "关闭")}
+							aria-label={t("common.close", "Close")}
+							title={t("common.close", "Close")}
 							onClick={onClose}
 						>
 							<X size={16} />
@@ -143,13 +128,10 @@ export function SkillDetailModal({
 					</div>
 				</div>
 
-				{/* Body */}
 				<div className="inno-stable-scroll flex-1 space-y-4 overflow-y-auto px-6 pb-2">
-					<p className="text-sm leading-relaxed text-[var(--inno-text-muted)]">
-						{friendlyDescription}
-					</p>
+					<p className="text-sm leading-relaxed text-[var(--inno-text-muted)]">{friendlyDescription}</p>
 
-					{skill && skill.diagnostics.length > 0 ? (
+					{skill.diagnostics.length > 0 ? (
 						<div className="rounded-lg bg-[var(--inno-warning-bg)] px-3 py-2 text-xs text-[var(--inno-warning)]">
 							{skill.diagnostics.join("；")}
 						</div>
@@ -157,11 +139,11 @@ export function SkillDetailModal({
 
 					<div className="inno-stable-scroll max-h-[380px] overflow-y-auto rounded-xl bg-[var(--inno-surface-muted)] px-5 py-4">
 						<div className="mb-2 flex items-center justify-between gap-2 text-xs text-[var(--inno-text-subtle)]">
-							<span>{t("skills.fromSkillMd", "以下内容来自技能 SKILL.md 原文")}</span>
-							{skill && onOpenFiles ? (
-								<Button variant="ghost" size="compact" onClick={onOpenFiles}>
+							<span>{t("skills.fromSkillMd", "Content from SKILL.md")}</span>
+							{onOpenFiles ? (
+								<Button variant="ghost" size="compact" shape="pill" onClick={onOpenFiles}>
 									<FolderCode size={13} />
-									{t("skills.openFiles", "文件与源码")}
+									{t("skills.openFiles", "Files & source")}
 								</Button>
 							) : null}
 						</div>
@@ -169,13 +151,13 @@ export function SkillDetailModal({
 						{isLoadingContent ? (
 							<div className="flex flex-col items-center justify-center gap-2.5 py-12 text-xs text-[var(--inno-text-subtle)]">
 								<WorkingLogo />
-								<span>{skill ? t("common.loading", "加载中...") : t("skills.loadingRemote", "正在联网加载 SKILL.md...")}</span>
+								<span>{t("common.loading", "Loading...")}</span>
 							</div>
 						) : loadError ? (
 							<div className="flex items-center justify-between gap-3 py-4 text-xs text-[var(--inno-danger)]">
 								<span className="truncate">{loadError}</span>
-								<Button variant="secondary" size="compact" onClick={() => setRetryToken((n) => n + 1)}>
-									{t("common.retry", "重试")}
+								<Button variant="secondary" size="compact" shape="pill" onClick={() => setRetryToken((n) => n + 1)}>
+									{t("common.retry", "Retry")}
 								</Button>
 							</div>
 						) : cleanedMarkdown ? (
@@ -184,23 +166,17 @@ export function SkillDetailModal({
 							</div>
 						) : (
 							<div className="py-4 text-xs text-[var(--inno-text-subtle)]">
-								{t("skills.noContent", "暂无更多说明内容")}
+								{t("skills.noContent", "No additional documentation available")}
 							</div>
 						)}
 					</div>
 				</div>
 
-				{/* Footer */}
 				<div className="flex items-center justify-end gap-2 px-6 pb-5 pt-3">
-					{skill && onUse ? (
+					{onUse ? (
 						<Button variant="primary" size="sm" shape="pill" onClick={onUse}>
 							<MessageSquarePlus size={14} />
-							{t("skills.useSkill", "使用")}
-						</Button>
-					) : libraryItem && !libraryItem.installed && onImport ? (
-						<Button variant="primary" size="sm" shape="pill" disabled={isImporting} onClick={onImport}>
-							<Plus size={14} />
-							{isImporting ? t("skills.importing", "导入中...") : t("skills.import", "导入")}
+							{t("skills.useSkill", "Use")}
 						</Button>
 					) : null}
 				</div>

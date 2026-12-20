@@ -10,6 +10,7 @@ import { Spinner } from "./ui/Spinner.js";
 import {
 	Button,
 	IconButton,
+	JobsListSkeleton,
 	Skeleton,
 	TabPanel,
 	WORKBENCH_PAGE_ACTIONS_CLASS,
@@ -44,18 +45,12 @@ const defaultForm: JobFormState = {
 	enabled: true,
 };
 
-const FILTER_OPTIONS: Array<{ value: JobFilter; label: string }> = [
-	{ value: "all", label: "全部" },
-	{ value: "learning", label: "学习打卡" },
-	{ value: "reminder", label: "提醒推送" },
-	{ value: "paused", label: "已暂停" },
+const FILTER_OPTIONS: Array<{ value: JobFilter; labelKey: string }> = [
+	{ value: "all", labelKey: "jobs.filters.all" },
+	{ value: "learning", labelKey: "jobs.filters.learning" },
+	{ value: "reminder", labelKey: "jobs.filters.reminder" },
+	{ value: "paused", labelKey: "jobs.filters.paused" },
 ];
-
-function localJobDate(value: string, timeZone: string): string {
-	const parts = new Intl.DateTimeFormat("en", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" })
-		.formatToParts(new Date(value));
-	return ["year", "month", "day"].map((key) => parts.find((part) => part.type === key)?.value).join("-");
-}
 
 export function JobsPanel() {
 	const { t } = useTranslation();
@@ -137,9 +132,7 @@ export function JobsPanel() {
 		setNewReminder(false);
 		setForm({
 			name: job.name,
-			schedule: job.runAt
-				? { ...cronToSchedule(job.cron), date: localJobDate(job.runAt, job.timezone) }
-				: cronToSchedule(job.cron),
+			schedule: cronToSchedule(job.cron),
 			taskType: job.taskType,
 			prompt: job.prompt,
 			enabled: job.enabled,
@@ -171,7 +164,6 @@ export function JobsPanel() {
 			return;
 		}
 		const isReminder = !requiresCheckIn(form.taskType);
-		const scheduledDate = isReminder && form.schedule.frequency === "once" ? form.schedule.date : undefined;
 		setFormError(null);
 		setIsSaving(true);
 		try {
@@ -182,15 +174,12 @@ export function JobsPanel() {
 					taskType: form.taskType,
 					prompt: form.prompt || (isReminder ? form.name : ""),
 					enabled: form.enabled,
-					...(scheduledDate !== undefined || editingJob.runAt ? { scheduledDate: scheduledDate ?? null } : {}),
 				});
 			} else {
 				const input: CreateJobInput = {
 					name: form.name,
 					cron,
 					timezone: newReminder ? Intl.DateTimeFormat().resolvedOptions().timeZone : "Asia/Shanghai",
-					...(newReminder && isReminder ? { delivery: "in_app" as const } : {}),
-					scheduledDate,
 					taskType: form.taskType,
 					prompt: form.prompt || (isReminder ? form.name : ""),
 					enabled: form.enabled,
@@ -251,7 +240,7 @@ export function JobsPanel() {
 							onClick={() => setTab("jobs")}
 							className={workbenchPageTabClass(tab === "jobs")}
 						>
-							<span>任务安排</span>
+							<span>{t("jobs.scheduleTab")}</span>
 							<WorkbenchPageTabCount count={state.jobs.length} />
 						</button>
 						<button
@@ -266,7 +255,7 @@ export function JobsPanel() {
 							}}
 							className={workbenchPageTabClass(tab === "history")}
 						>
-							<span>执行记录</span>
+							<span>{t("jobs.historyTab")}</span>
 							<WorkbenchPageTabCount count={runs.length} />
 						</button>
 					</div>
@@ -290,7 +279,7 @@ export function JobsPanel() {
 										type="text"
 										value={query}
 										onChange={(e) => setQuery(e.target.value)}
-										placeholder="搜索定时任务..."
+										placeholder={t("jobs.searchPlaceholder")}
 										className="min-w-0 flex-1 bg-transparent text-xs text-[var(--inno-text)] placeholder:text-[var(--inno-text-subtle)] focus:outline-none"
 									/>
 									{query ? (
@@ -308,8 +297,8 @@ export function JobsPanel() {
 							<IconButton
 								size="sm"
 								shape="pill"
-								aria-label="搜索定时任务"
-								title="搜索定时任务"
+								aria-label={t("jobs.searchLabel")}
+								title={t("jobs.searchLabel")}
 								onClick={() => {
 									if (searchOpen && !query) setSearchOpen(false);
 									else setSearchOpen(true);
@@ -346,7 +335,7 @@ export function JobsPanel() {
 											className={active ? "!font-semibold text-[var(--inno-text)]" : "!font-normal text-[var(--inno-text-subtle)]"}
 											onClick={() => setFilter(opt.value)}
 										>
-											{opt.label}
+											{t(opt.labelKey)}
 										</Button>
 									);
 								})}
@@ -357,13 +346,11 @@ export function JobsPanel() {
 									<JobsListSkeleton />
 								) : filteredJobs.length === 0 ? (
 									<div className="py-12 text-center text-xs text-[var(--inno-text-subtle)]">
-										{state.jobs.length === 0 ? t("jobs.empty") : "没有符合条件的定时任务"}
+										{state.jobs.length === 0 ? t("jobs.empty") : t("jobs.emptyFiltered")}
 									</div>
 								) : (
 									filteredJobs.map((job) => {
-										const humanSchedule = job.runAt
-											? humanizeSchedule({ ...cronToSchedule(job.cron), date: localJobDate(job.runAt, job.timezone) }, humanI18n)
-											: humanizeCron(job.cron, humanI18n);
+										const humanSchedule = humanizeCron(job.cron, humanI18n);
 										const todayPlanJob = requiresCheckIn(job.taskType)
 											? checkInStatus?.jobs.find((entry) => entry.jobId === job.id)
 											: undefined;

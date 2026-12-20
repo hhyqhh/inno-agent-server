@@ -1,14 +1,7 @@
 import { apiFetch } from "./client.js";
 import { arrayBufferToBase64 } from "./uploads.js";
-import type { SkillLibraryItem } from "../types/skills.js";
 
-export interface WorkspaceConfiguration {
-	purpose?: string;
-	skillNames?: string[];
-	linkedWorkspaceIds?: string[];
-}
-
-export interface WorkspaceMeta extends WorkspaceConfiguration {
+export interface WorkspaceMeta {
 	id: string;
 	name: string;
 	relPath: string;
@@ -16,8 +9,6 @@ export interface WorkspaceMeta extends WorkspaceConfiguration {
 	updatedAt: string;
 	isTemp: boolean;
 	sessionIds?: string[];
-	/** Read-only private skills installed under `<workspace>/.skills`. */
-	privateSkillNames?: string[];
 }
 
 export type WorkspaceFileAccess = "read" | "write" | "read_write";
@@ -65,7 +56,7 @@ export interface WorkspaceSwitchResult {
 	trackingIncomplete: boolean;
 }
 
-export interface CreateWorkspaceInput extends WorkspaceConfiguration {
+export interface CreateWorkspaceInput {
 	name?: string;
 	isTemp?: boolean;
 }
@@ -91,22 +82,10 @@ export async function importWorkspaceZip(file: File, name?: string): Promise<Wor
 }
 
 export async function renameWorkspace(id: string, name: string): Promise<WorkspaceMeta> {
-	return updateWorkspace(id, { name });
-}
-
-export async function updateWorkspace(id: string, input: WorkspaceConfiguration & { name?: string }): Promise<WorkspaceMeta> {
 	return apiFetch<WorkspaceMeta>(`/api/workspaces/${encodeURIComponent(id)}`, {
 		method: "PATCH",
-		body: JSON.stringify(input),
+		body: JSON.stringify({ name }),
 	});
-}
-
-export async function generateWorkspaceDraft(description: string, workspaceId?: string, signal?: AbortSignal): Promise<Required<WorkspaceConfiguration> & {
-	name: string;
-	librarySkills?: SkillLibraryItem[];
-	alternativeSkills?: SkillLibraryItem[];
-}> {
-	return apiFetch("/api/workspaces/draft", { method: "POST", body: JSON.stringify({ description, workspaceId }), signal });
 }
 
 export async function deleteWorkspace(id: string, removeFiles = false): Promise<{ id: string; deleted: boolean; removedFiles: boolean }> {

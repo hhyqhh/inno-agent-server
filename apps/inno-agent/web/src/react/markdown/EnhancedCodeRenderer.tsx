@@ -310,7 +310,7 @@ function CodeToolbar({
 					</ToolbarIconButton>}
 					id={moreId}
 					open={moreOpen}
-					onOpenChange={onMoreOpenChange}
+					onOpenChange={(open) => open ? onToggleMore() : onCloseMore()}
 					label={t("markdown.moreTools", "更多")}
 				>
 						{expandable && !isFullscreen ? (

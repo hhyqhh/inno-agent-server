@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmCard, PromptButton } from "./ConfirmCard.js";
+import { Dialog } from "./Dialog.js";
 
 export interface PromptConfirmOptions {
 	title?: string;
@@ -124,17 +124,45 @@ export function PromptHost() {
 	}, []);
 
 	const current = queue[0] ?? null;
+	const overlayRef = useRef<HTMLDivElement | null>(null);
 
 	useEffect(() => {
 		if (!current) return;
+		const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		const container = overlayRef.current;
+		const focusables = () => Array.from(
+			container?.querySelectorAll<HTMLElement>('button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])') ?? [],
+		);
+		focusables().at(-1)?.focus();
+
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key === "Escape") {
+				// Capture phase + stopImmediatePropagation prevents Escape from also
+				// closing an underlying scoped <Dialog> beneath PromptHost.
 				event.preventDefault();
+				event.stopImmediatePropagation();
 				settleCurrent(false);
+				return;
+			}
+			if (event.key === "Tab") {
+				const list = focusables();
+				if (list.length === 0) return;
+				const first = list[0];
+				const last = list[list.length - 1];
+				if (event.shiftKey && document.activeElement === first) {
+					event.preventDefault();
+					last.focus();
+				} else if (!event.shiftKey && document.activeElement === last) {
+					event.preventDefault();
+					first.focus();
+				}
 			}
 		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown, true);
+			previousFocus?.focus?.();
+		};
 	}, [current]);
 
 	if (!current || typeof document === "undefined") return null;
@@ -147,36 +175,37 @@ export function PromptHost() {
 		(current.kind === "confirm" ? t("common.confirm", "确认") : t("common.ok", "知道了"));
 	const cancelLabel = current.kind === "confirm" ? (current.cancelLabel ?? t("common.cancel", "取消")) : "";
 
-	return createPortal(
-		<div
-			className="fixed inset-0 z-[130] flex items-center justify-center bg-black/50 p-4"
-			onClick={() => settleCurrent(false)}
+	// Render via shared <Dialog> (native top-layer showModal) so imperative
+	// prompts always stack above open <Dialog> modals such as AddProviderWizard.
+	return (
+		<Dialog
+			role={current.danger ? "alertdialog" : "dialog"}
+			label={title}
+			className="inno-prompt-dialog"
+			onClose={() => settleCurrent(false)}
 		>
-			<ConfirmCard
-				role={current.danger ? "alertdialog" : "dialog"}
-				ariaModal
-				ariaLabel={title}
-				icon={promptIcon(current)}
-				title={title}
-				description={<span className="whitespace-pre-line">{current.message}</span>}
-				onClick={(event) => event.stopPropagation()}
-				actions={
-					<>
-						{current.kind === "confirm" ? (
-							<PromptButton variant="secondary" onClick={() => settleCurrent(false)}>
-								{cancelLabel}
+			<div ref={overlayRef}>
+				<ConfirmCard
+					icon={promptIcon(current)}
+					title={title}
+					description={<span className="whitespace-pre-line">{current.message}</span>}
+					actions={
+						<>
+							{current.kind === "confirm" ? (
+								<PromptButton variant="secondary" onClick={() => settleCurrent(false)}>
+									{cancelLabel}
+								</PromptButton>
+							) : null}
+							<PromptButton
+								variant={current.danger ? "danger" : "primary"}
+								onClick={() => settleCurrent(true)}
+							>
+								{confirmLabel}
 							</PromptButton>
-						) : null}
-						<PromptButton
-							variant={current.danger ? "danger" : "primary"}
-							onClick={() => settleCurrent(true)}
-						>
-							{confirmLabel}
-						</PromptButton>
-					</>
-				}
-			/>
-		</div>,
-		document.body,
+						</>
+					}
+				/>
+			</div>
+		</Dialog>
 	);
 }

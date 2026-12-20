@@ -139,23 +139,6 @@ export async function handleChatRoutes(
 		return true;
 	}
 
-	if (method === "GET" && url === "/api/chat/queue") {
-		streamRegistry.cleanupExpiredTurns();
-		const blocker = getQueueBlocker?.() ?? null;
-		const active = streamRegistry.listActive().map((state) => ({
-			sessionId: state.sessionId,
-			turnId: state.turnId,
-			status: state.status as "queued" | "running",
-			questionPending: blocker?.turnId === state.turnId
-				? blocker.questionPending
-				: Boolean(state.pendingQuestion),
-			promptPreview: state.inputSnapshot.prompt.trim().slice(0, 80),
-			createdAt: state.createdAt,
-		}));
-		json(res, 200, { active, completed: streamRegistry.listCompleted() });
-		return true;
-	}
-
 	const chatEventsMatch = matchRoute("GET", method, url, "/api/chat/events/:id");
 	if (chatEventsMatch) {
 		const sessionId = chatEventsMatch.id;
@@ -207,13 +190,7 @@ export async function handleChatRoutes(
 			void ensureDurableStreamProjection(req, durableSessions, restored, durableContext);
 		}
 		if (state.terminalEventPublished && !ended) finishResponse();
-		const cleanupEvents = () => {
-			ended = true;
-			clearInterval(eventsHeartbeat);
-			unsub();
-		};
-		res.on("close", cleanupEvents);
-		res.on("error", cleanupEvents);
+		res.on("close", () => { clearInterval(eventsHeartbeat); unsub(); });
 		return true;
 	}
 

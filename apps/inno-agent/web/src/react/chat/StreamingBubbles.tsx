@@ -1,5 +1,6 @@
 import { useMemo, useRef } from "react";
 import { motion } from "motion/react";
+import type { ChatTraceStep } from "../../types/chat.js";
 import { chatStore } from "../../stores/chat-store.js";
 import { useStoreSnapshot } from "../hooks.js";
 import { answeredQuestionnaireFromTool } from "../../utils/questionnaire.js";
@@ -11,7 +12,19 @@ import { AgentTraceTimeline } from "./AgentTraceTimeline.js";
 /** Render the live turn as one ordered flow. Text records stay in the same
  * sequence as thinking and tool records instead of being painted as a
  * separate answer block above the process timeline. */
-export function StreamingBubbles({ onOpenSkill, holdCompleted = false }: { onOpenSkill?: (skillName: string) => void; holdCompleted?: boolean }) {
+export function StreamingBubbles({
+	onOpenSkill,
+	holdCompleted = false,
+	prependedTraceSteps,
+	interruptedAt,
+	restoredQuestionnaires,
+}: {
+	onOpenSkill?: (skillName: string) => void;
+	holdCompleted?: boolean;
+	prependedTraceSteps?: ChatTraceStep[];
+	interruptedAt?: string | number;
+	restoredQuestionnaires?: AnsweredQuestionnaireView[];
+}) {
 	const stream = useStoreSnapshot(chatStore, () => ({
 		text: chatStore.streamingText,
 		trace: chatStore.streamingTrace,
@@ -36,13 +49,21 @@ export function StreamingBubbles({ onOpenSkill, holdCompleted = false }: { onOpe
 	if (isLive) heldRef.current = stream;
 	const effective = isLive ? stream : (holdCompleted ? heldRef.current : null);
 
-	const questionnaires = useMemo(() => (effective?.completedTools ?? []).flatMap((tool): AnsweredQuestionnaireView[] => {
-		const questionnaire = answeredQuestionnaireFromTool(tool);
-		return questionnaire ? [{ tool, questionnaire }] : [];
-	}), [effective?.completedTools]);
+	const questionnaires = useMemo(() => [
+		...(restoredQuestionnaires ?? []),
+		...(effective?.completedTools ?? []).flatMap((tool): AnsweredQuestionnaireView[] => {
+			const questionnaire = answeredQuestionnaireFromTool(tool);
+			return questionnaire ? [{ tool, questionnaire }] : [];
+		}),
+	], [effective?.completedTools, restoredQuestionnaires]);
+	const traceSteps = useMemo(
+		() => [...(prependedTraceSteps ?? []), ...(effective?.trace ?? [])],
+		[effective?.trace, prependedTraceSteps],
+	);
 	const pendingQuestion = effective?.pendingQuestion
 		? {
 			questionId: effective.pendingQuestion.questionId,
+			restored: effective.pendingQuestion.restored,
 			card: <QuestionDialog pending={effective.pendingQuestion} />,
 		}
 		: undefined;
@@ -60,11 +81,13 @@ export function StreamingBubbles({ onOpenSkill, holdCompleted = false }: { onOpe
 		>
 			<div className="min-w-0 flex-1">
 				<AgentTraceTimeline
-					steps={effective.trace}
+					steps={traceSteps}
 					isSending={effective.isSending}
 					startedAt={effective.streamingStartedAt}
 					finishedAt={effective.streamingFinishedAt}
 					error={effective.streamingError}
+					resumedQuestionTurn={Boolean(prependedTraceSteps?.length)}
+					interruptedAt={interruptedAt}
 					showText
 					fallbackText={effective.text}
 					answeredQuestionnaires={questionnaires}

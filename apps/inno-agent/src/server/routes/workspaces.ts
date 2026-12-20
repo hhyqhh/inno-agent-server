@@ -13,19 +13,15 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { open, stat } from "node:fs/promises";
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, relative } from "node:path";
 import { promisify } from "node:util";
 import { streamRegistry } from "../../chat/stream-registry.js";
-import type { SkillLibraryItem } from "../../content-source/types.js";
 import { logger } from "../../logger.js";
-import { getWordPdfPreview, WordPreviewError } from "../../office/word-preview.js";
 import type { RuntimePaths } from "../../runtime.js";
-import { readWorkspaceConfiguration, proposeWorkspaceDraft } from "../../workspace/workspace-draft.js";
 import { ensureDir } from "../../storage/file-store.js";
-import { isWithin, resolveContainedPathAsync } from "../../utils/path-safety.js";
+import { isWithin } from "../../utils/path-safety.js";
 import { TEMP_WORKSPACE_ID, type WorkspaceMeta, type WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import type { TenantStore } from "../../tenants/store.js";
 import type { TenantStateKv } from "../../tenants/state-store.js";
@@ -62,6 +58,7 @@ import {
 	type WorkspaceSwitchFileAction,
 } from "../workspace-switch.js";
 import { decodeRouteParam, json, matchRoute, readBody } from "../http-helpers.js";
+import { getWorkspaceFileActivities } from "../workspace-activity-store.js";
 
 /**
  * Server-owned dependencies the workspace routes touch. `workspaceRegistry`
@@ -77,7 +74,6 @@ export interface WorkspacesRouteContext {
 	installSkillZip: (fileName: string, data: Buffer, targetRoot?: string) => { name: string; filePath: string };
 	installSkillMarkdown: (fileName: string, data: Buffer, targetRoot?: string) => { name: string; filePath: string };
 	importWorkspaceZip: (fileName: string, data: Buffer, name?: string) => WorkspaceMeta;
-	listSkillLibrary: () => Promise<SkillLibraryItem[]>;
 	scheduleSkillsReload: () => void;
 	durableSessions: DurableHttpContext["service"];
 	workspaceReplica?: WorkspaceReplica | null;
@@ -111,31 +107,6 @@ function workspaceIdFromBody(body: Record<string, unknown>): string {
 
 /** Per-workspace private skills directory (same location agent/workspace-context.ts reads). */
 const WORKSPACE_PRIVATE_SKILLS_DIR = ".skills";
-
-/** Read installed private skill names from `<workspace>/.skills` without blocking the event loop. */
-async function readPrivateSkillNames(skillsRoot: string): Promise<string[]> {
-	let entries: Dirent<string>[];
-	try {
-		entries = await readdir(skillsRoot, { withFileTypes: true });
-	} catch {
-		return [];
-	}
-	const names = new Set<string>();
-	await Promise.all(entries.map(async (entry) => {
-		if (entry.name.startsWith(".")) return;
-		if (entry.isDirectory() || entry.isSymbolicLink()) {
-			try {
-				const skillFile = await stat(join(skillsRoot, entry.name, "SKILL.md"));
-				if (skillFile.isFile()) names.add(entry.name);
-			} catch { /* ignore directories without SKILL.md */ }
-			return;
-		}
-		if (entry.isFile() && entry.name.toLowerCase().endsWith(".md") && entry.name.toLowerCase() !== "readme.md") {
-			names.add(entry.name.slice(0, -3));
-		}
-	}));
-	return [...names].sort((a, b) => a.localeCompare(b));
-}
 
 function workspaceRelativePath(rootDir: string, filePath: string): string {
 	return relative(rootDir, filePath) || "";
@@ -633,6 +604,40 @@ export async function handleWorkspacesRoutes(
 	};
 
 	// --- Workspace API ---
+	if (method === "GET" && url.split("?")[0] === "/api/workspace/activity") {
+		const workspaceId = readWorkspaceMeta!.id;
+		const workspaceRoot = workspaceRegistry.resolveWorkspaceDir(workspaceId) ?? "";
+		// The registry is a worker-local cache. Durable bindings are required here
+		// because read-only requests may be served by a worker that never adopted
+		// this workspace's sessions.
+		const sessionIds = await tenantStore.listWorkspaceSessionIds(requestTenant, workspaceId);
+		const activity = await Promise.all(sessionIds.map(async (sessionId) => {
+			if (!await ownsSession(sessionId)) return null;
+			return getWorkspaceFileActivities(ctx.stateKv, {
+				sessionId,
+				workspaceId,
+				workspaceRoot,
+				includeAttachmentFallback: Boolean(workspaceRoot),
+			});
+		}));
+		const lastSeenByPath = new Map<string, string>();
+		let trackingIncomplete = false;
+		for (const session of activity) {
+			if (!session) continue;
+			trackingIncomplete ||= session.trackingIncomplete;
+			for (const file of session.files) {
+				const previous = lastSeenByPath.get(file.path) ?? "";
+				if (file.lastSeenAt > previous) lastSeenByPath.set(file.path, file.lastSeenAt);
+			}
+		}
+		json(res, 200, {
+			files: [...lastSeenByPath].map(([path, lastSeenAt]) => ({ path, lastSeenAt }))
+				.sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt)),
+			trackingIncomplete,
+		});
+		return true;
+	}
+
 	if (method === "GET" && url.split("?")[0] === "/api/workspace/tree") {
 		const wsId = workspaceIdFromQuery(url);
 		let root = "";
@@ -878,28 +883,6 @@ export async function handleWorkspacesRoutes(
 		return true;
 	}
 
-	if ((method === "GET" || method === "HEAD") && url.startsWith("/api/workspace/word-preview?")) {
-		const params = new URL(url, "http://localhost").searchParams;
-		const root = workspaceRegistry.resolveWorkspaceDir(workspaceIdFromQuery(url));
-		if (!root) { json(res, 404, { error: "Workspace not found" }); return true; }
-		try {
-			const pdf = await getWordPdfPreview(ctx.dataDir, root, params.get("path") ?? "");
-			if (!res.destroyed) {
-				if (params.get("metadata") === "1") {
-					params.delete("metadata");
-					params.set("v", pdf.etag.replaceAll('"', ""));
-					json(res, 200, { url: `/api/workspace/word-preview?${params}`, size: pdf.size });
-				} else await servePdf(req, res, pdf, method === "HEAD");
-			}
-		} catch (error) {
-			if (!res.destroyed && !res.headersSent) {
-				const failure = error instanceof WordPreviewError ? error : new WordPreviewError("WORD_PREVIEW_FAILED", 422, "Unable to preview this Word document.");
-				json(res, failure.status, { error: failure.message, code: failure.code });
-			}
-		}
-		return true;
-	}
-
 	// Extract text from office documents (docx/xlsx/pptx) for in-browser preview.
 	if (method === "GET" && url.startsWith("/api/workspace/office-preview?")) {
 		const params = new URL(url, "http://localhost").searchParams;
@@ -998,8 +981,6 @@ export async function handleWorkspacesRoutes(
 		const body = (await readBody(req)) as Record<string, unknown>;
 		const requestedWsId = workspaceIdFromBody(body);
 		const filePath = typeof body.path === "string" ? body.path.trim() : "";
-		// Binary writes (WYSIWYG office editors) send base64; text edits send content.
-		const contentBase64 = typeof body.contentBase64 === "string" ? body.contentBase64 : null;
 		const content = typeof body.content === "string" ? body.content : "";
 		if (!filePath) { json(res, 400, { error: "Missing path" }); return true; }
 		if (storeBacked) {
@@ -1027,12 +1008,7 @@ export async function handleWorkspacesRoutes(
 		if (!existsSync(fullPath) || !statSync(fullPath).isFile()) {
 			json(res, 404, { error: "File not found" }); return true;
 		}
-		let output;
-		try { output = await open(fullPath, "r+"); }
-		catch (error) {
-			if (["ENOENT", "EISDIR", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) { json(res, 404, { error: "File not found" }); return true; }
-			throw error;
-		}
+		writeFileSync(fullPath, content, "utf-8");
 		const stat = statSync(fullPath);
 				await pushReplica(wsId);
 		json(res, 200, { path: filePath, saved: true, size: stat.size, updatedAt: stat.mtime.toISOString() });
@@ -1463,46 +1439,6 @@ export async function handleWorkspacesRoutes(
 	}
 
 	// --- Workspaces registry API ---
-	if (method === "POST" && url === "/api/workspaces/draft") {
-		const body = await readBody(req) as Record<string, unknown>;
-		if (typeof body.description !== "string" || !body.description.trim() || body.description.length > 4000) {
-			json(res, 400, { error: "A description of 1–4000 characters is required" });
-			return true;
-		}
-		try {
-			// Degrade gracefully when the remote skill library is temporarily unreachable
-			// so draft generation still succeeds with locally installed skills.
-			const [allWorkspaces, library] = await Promise.all([
-				workspaceRegistry.listWorkspacesAsync(),
-				ctx.listSkillLibrary().catch((err) => {
-					logger.warn({ err }, "skill library unavailable during workspace draft generation; continuing with local skills");
-					return [] as SkillLibraryItem[];
-				}),
-			]);
-			const workspaces = allWorkspaces
-				.filter((workspace) => !workspace.isTemp && !workspace.id.startsWith("channel-") && workspace.id !== body.workspaceId);
-			const localSkills = getLoadedSkills().skills;
-			const localNames = new Set(localSkills.map(({ name }) => name));
-			const libraryByName = new Map(library.filter(({ installed, name }) => !installed && !localNames.has(name))
-				.map((skill) => [skill.name, skill]));
-			const draft = await proposeWorkspaceDraft(body.description, [...localSkills, ...libraryByName.values()], workspaces, completePromptOnce);
-			json(res, 200, {
-				...draft,
-				// Only loaded skills can be preselected. Library suggestions still need the user to import them.
-				skillNames: draft.skillNames.filter((name) => localNames.has(name)),
-				librarySkills: draft.skillNames.flatMap((name) => libraryByName.get(name) ?? []),
-				alternativeSkills: draft.alternativeSkills.map(({ name, description, category }) => ({
-					name, description, category, installed: localNames.has(name),
-				})),
-			});
-		} catch (err) {
-			const reason = err instanceof Error ? err.message.slice(0, 120) : "unknown";
-			logger.warn({ err, reason }, "workspace draft generation failed");
-			json(res, 503, { error: "Workspace draft generation is unavailable", reason });
-		}
-		return true;
-	}
-
 	if (method === "GET" && url === "/api/workspaces") {
 		const tenant = requireRequestTenant(req);
 		if (tenant && !tenantStore) throw new Error("Tenant store is required for an authenticated request");

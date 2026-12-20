@@ -1,44 +1,61 @@
-import { useMemo } from "react";
-import { act, cleanup, screen } from "@testing-library/react";
+import { memo, useMemo } from "react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { workspaceStore, previewTabKey } from "../../stores/workspace-store.js";
-import { renderWithTooltipProvider as render } from "../test-utils.js";
-import { useWorkspaceFileBarLeading } from "../WorkspaceFileBar.js";
+import { previewTabKey, workspaceStore } from "../../stores/workspace-store.js";
+import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { FileContentPane } from "./WorkspaceFileContentPane.js";
+import { useWorkspaceFileBarLeading } from "../WorkspaceFileBar.js";
+import { renderWithTooltipProvider as render } from "../test-utils.js";
 
-vi.mock("react-i18next", () => ({
-	useTranslation: () => ({ t: (_key: string, fallback?: string) => (typeof fallback === "string" ? fallback : _key) }),
-}));
+const pushNoticeMock = vi.hoisted(() => vi.fn());
+vi.mock("../ui/index.js", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../ui/index.js")>();
+	return { ...actual, pushNotice: pushNoticeMock };
+});
 
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("../WorkspaceStartPage.js", () => ({
-	WorkspaceStartPage: () => <div>Start Page</div>,
+	WorkspaceStartPage: ({ onToggleTree }: { onToggleTree?: () => void }) => <div>Start page<button onClick={onToggleTree}>Toggle tree</button></div>,
 }));
-
-vi.mock("../WorkspaceOpenWithMenu.js", () => ({
-	WorkspaceOpenWithMenu: () => null,
-}));
-
-vi.mock("../terminal/RunButton.js", () => ({
-	RunButton: () => null,
-}));
-
 vi.mock("./WorkspacePreviewPanes.js", () => ({
-	CodeEditorPane: () => null,
-	MarkdownEditorPane: () => null,
-	StreamingPreviewPane: () => null,
-	Preview: ({ file }: { file: { name: string } }) => {
-		const leading = useMemo(() => <button type="button">极速预览</button>, []);
+	CodeEditorPane: ({ value, onChange }: { value: string; onChange(value: string): void }) => <textarea aria-label="File editor" value={value} onChange={(event) => onChange(event.target.value)} />,
+	MarkdownEditorPane: ({ value, onChange }: { value: string; onChange(value: string): void }) => <textarea aria-label="File editor" value={value} onChange={(event) => onChange(event.target.value)} />,
+	Preview: memo(function Preview({ file }: { file: WorkspaceFileDetail }) {
+		const leading = useMemo(() => <span>Preview tools</span>, []);
 		useWorkspaceFileBarLeading(leading);
-		return <div>Preview: {file.name}</div>;
-	},
+		return <div>{file.content}</div>;
+	}),
+	StreamingPreviewPane: ({ preview }: { preview: { title: string; content: string } }) => <div>{preview.title}{preview.content}</div>,
 }));
 
-describe("FileContentPane leading preview control", () => {
+function file(content = "original"): WorkspaceFileDetail {
+	return { path: "draft.md", name: "draft.md", content, updatedAt: "now", size: content.length, kind: "markdown", mimeType: "text/markdown" };
+}
+
+function activateFile(editing = false, editBuffer = "original") {
+	const current = file();
+	workspaceStore.previewTabs = [{
+		path: current.path,
+		name: current.name,
+		workspaceId: "owner",
+		file: current,
+		isLoading: false,
+		isEditing: editing,
+		editBuffer,
+		isSaving: false,
+		error: "",
+		requestId: 1,
+	}];
+	workspaceStore.activePreviewPath = previewTabKey(workspaceStore.previewTabs[0]);
+}
+
+describe("WorkspaceFileContentPane", () => {
 	beforeEach(() => {
 		workspaceStore.previewTabs = [];
 		workspaceStore.activePreviewPath = null;
 		workspaceStore.streamingPreview = null;
 		workspaceStore.error = "";
+		pushNoticeMock.mockClear();
 	});
 
 	afterEach(() => {
@@ -49,56 +66,67 @@ describe("FileContentPane leading preview control", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("keeps the preview mode dropdown after switching to the start page and returning to a document", () => {
-		const docFile = {
-			name: "plan.docx",
-			path: "plan.docx",
-			kind: "office" as const,
-			format: "docx" as const,
-			mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-			size: 128,
-			updatedAt: "now",
-			url: "/file/plan.docx",
-			previewUrl: "/preview/plan.docx",
-		};
-		workspaceStore.previewTabs = [{
-			path: docFile.path,
-			name: docFile.name,
-			workspaceId: null,
-			file: docFile,
-			isLoading: false,
-			isEditing: false,
-			editBuffer: "",
-			isSaving: false,
-			error: "",
-			requestId: 1,
-		}];
-		const docKey = previewTabKey(workspaceStore.previewTabs[0]);
-		workspaceStore.activePreviewPath = docKey;
+	it("routes start tabs to the launchpad and preserves the tree toggle", () => {
+		const toggle = vi.fn();
+		workspaceStore.newStartPage();
+		render(<FileContentPane sidebarOpen={false} onToggleSidebar={toggle} />);
+		expect(screen.getByText("Start page")).toBeTruthy();
+		expect(screen.queryByText("Preview tools")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Toggle tree" }));
+		expect(toggle).toHaveBeenCalledOnce();
+	});
 
-		render(
-			<FileContentPane
-				sidebarOpen={false}
-				wordEditing={null}
-				onEditWord={vi.fn()}
-				officeEditingActive={false}
-				onEditOffice={vi.fn()}
-			/>,
-		);
+	it("restores preview-owned leading controls after switching through a start tab", () => {
+		activateFile();
+		const key = workspaceStore.activePreviewPath!;
+		render(<FileContentPane sidebarOpen />);
+		expect(screen.getByText("Preview tools")).toBeTruthy();
+		expect(screen.getByText("original")).toBeTruthy();
+		act(() => workspaceStore.newStartPage());
+		expect(screen.getByText("Start page")).toBeTruthy();
+		expect(screen.queryByText("Preview tools")).toBeNull();
+		act(() => workspaceStore.activatePreview(key));
+		expect(screen.getByText("Preview tools")).toBeTruthy();
+		expect(screen.getByText("original")).toBeTruthy();
+	});
 
-		expect(screen.getByRole("button", { name: "极速预览" })).toBeTruthy();
+	it("saves an edited text file with Cmd/Ctrl+S", async () => {
+		activateFile(true, "edited");
+		const save = vi.spyOn(workspaceStore, "saveFile").mockResolvedValue(true);
+		render(<FileContentPane sidebarOpen />);
+		fireEvent.keyDown(window, { key: "s", metaKey: true });
+		await waitFor(() => expect(save).toHaveBeenCalledOnce());
+		fireEvent.keyDown(window, { key: "S", ctrlKey: true });
+		await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+		expect(pushNoticeMock).toHaveBeenCalledTimes(2);
+	});
 
-		// Switch to a start page tab, then return to the cached document tab.
-		act(() => {
-			workspaceStore.newStartPage();
-		});
-		expect(screen.getByText("Start Page")).toBeTruthy();
-		expect(screen.queryByRole("button", { name: "极速预览" })).toBeNull();
+	it("does not announce a save that the store reports as failed", async () => {
+		activateFile(true, "edited");
+		const save = vi.spyOn(workspaceStore, "saveFile").mockResolvedValue(false);
+		render(<FileContentPane sidebarOpen />);
+		fireEvent.keyDown(window, { key: "s", metaKey: true });
+		await waitFor(() => expect(save).toHaveBeenCalledOnce());
+		expect(pushNoticeMock).not.toHaveBeenCalled();
+	});
 
-		act(() => {
-			workspaceStore.activatePreview(docKey);
-		});
-		expect(screen.getByText("Preview: plan.docx")).toBeTruthy();
-		expect(screen.getByRole("button", { name: "极速预览" })).toBeTruthy();
+	it("guards dirty editors with beforeunload and discard confirmation", () => {
+		activateFile(true, "edited");
+		const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+		render(<FileContentPane sidebarOpen />);
+		const beforeUnload = new Event("beforeunload", { cancelable: true });
+		window.dispatchEvent(beforeUnload);
+		expect(beforeUnload.defaultPrevented).toBe(true);
+		fireEvent.click(screen.getByRole("button", { name: "wordEditor.back" }));
+		expect(confirm).toHaveBeenCalledOnce();
+		expect(workspaceStore.isEditing).toBe(true);
+		confirm.mockReturnValue(true);
+		fireEvent.click(screen.getByRole("button", { name: "wordEditor.back" }));
+		expect(workspaceStore.isEditing).toBe(false);
+	});
+
+	it("renders an empty single-pane preview without stale file chrome", () => {
+		const { container } = render(<FileContentPane sidebarOpen={false} emptyWhenUnselected />);
+		expect(container.firstChild).toBeNull();
 	});
 });

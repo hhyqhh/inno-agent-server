@@ -91,7 +91,7 @@ function readRecentFiles(): RecentWorkspaceFile[] {
 export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 	tree: WorkspaceTree | null = null;
 	private _previewTabs: WorkspacePreviewTab[] = [];
-	/** Unified visual order of closable right-workspace tabs (files, start pages, docked btw, docked terminals). */
+	/** Unified visual order of file and start-page tabs. */
 	tabOrder: string[] = [];
 
 	get previewTabs(): WorkspacePreviewTab[] {
@@ -102,7 +102,7 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 		this._previewTabs = tabs;
 		if (this.tabOrder.length > 0) {
 			const livePreviewKeys = new Set(tabs.map((tab) => previewTabKey(tab)));
-			const next = this.tabOrder.filter((key) => isBtwTabKey(key) || isTerminalTabKey(key) || livePreviewKeys.has(key));
+			const next = this.tabOrder.filter((key) => livePreviewKeys.has(key));
 			if (next.length !== this.tabOrder.length) this.tabOrder = next;
 		}
 	}
@@ -142,13 +142,6 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 	isMutating = false;
 	error = "";
 	streamingPreview: StreamingWorkspacePreview | null = null;
-	/**
-	 * Installed by the DOCX editor host while a BetterOffice session may hold
-	 * unsaved work for its tab. Returning true vetoes the close; the host owns
-	 * the confirmation UI and completes (or abandons) the close itself.
-	 */
-	wordEditCloseGuard: ((tabKey: string) => boolean) | null = null;
-
 	/** The workspace currently shown in the panel. null → server default. */
 	activeWorkspaceId: string | null = null;
 
@@ -246,7 +239,6 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 	}
 
 	closePreview(path: string): void {
-		if (this.wordEditCloseGuard?.(path)) return;
 		const index = this.previewTabs.findIndex((tab) => previewTabKey(tab) === path);
 		if (index < 0) return;
 		this.previewTabs = this.previewTabs.filter((tab) => previewTabKey(tab) !== path);
@@ -261,8 +253,7 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 	/** Close every tab except `path`; if the active tab was closed, fall back to `path`. */
 	closeOtherPreviews(path: string): void {
 		if (!this.previewTabs.some((tab) => previewTabKey(tab) === path)) return;
-		// Guarded tabs survive the bulk close; only unvetoed tabs are removed.
-		this.previewTabs = this.previewTabs.filter((tab) => previewTabKey(tab) === path || !!this.wordEditCloseGuard?.(previewTabKey(tab)));
+		this.previewTabs = this.previewTabs.filter((tab) => previewTabKey(tab) === path);
 		if (!this.previewTabs.some((tab) => previewTabKey(tab) === this.activePreviewPath)) this.activePreviewPath = path;
 		this.notifyPreview();
 	}
@@ -271,15 +262,14 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 	closePreviewsToRight(path: string): void {
 		const index = this.previewTabs.findIndex((tab) => previewTabKey(tab) === path);
 		if (index < 0 || index === this.previewTabs.length - 1) return;
-		// Tabs up to `path` are never touched; later tabs close unless vetoed.
-		this.previewTabs = this.previewTabs.filter((tab, position) => position <= index || !!this.wordEditCloseGuard?.(previewTabKey(tab)));
+		this.previewTabs = this.previewTabs.filter((_, position) => position <= index);
 		if (!this.previewTabs.some((tab) => previewTabKey(tab) === this.activePreviewPath)) this.activePreviewPath = path;
 		this.notifyPreview();
 	}
 
 	closeAllPreviews(): void {
 		if (!this.previewTabs.length) return;
-		this.previewTabs = this.previewTabs.filter((tab) => !!this.wordEditCloseGuard?.(previewTabKey(tab)));
+		this.previewTabs = [];
 		if (!this.previewTabs.some((tab) => previewTabKey(tab) === this.activePreviewPath)) {
 			const next = this.previewTabs[this.previewTabs.length - 1];
 			this.activePreviewPath = next ? previewTabKey(next) : null;
@@ -535,9 +525,9 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 		this.notifyPreview();
 	}
 
-	async saveFile(): Promise<void> {
+	async saveFile(): Promise<boolean> {
 		const target = this.previewState;
-		if (!target.file || target.isSaving) return;
+		if (!target.file || target.isSaving) return false;
 		const path = target.file.path;
 		const workspaceId = this.currentFileWorkspaceId ?? undefined;
 		const content = target.editBuffer;
@@ -553,13 +543,15 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 			// Capture the owning tab before awaiting: switching tabs during save
 			// must never write the response or clear the draft of another file.
 			await saveWorkspaceFile(path, content, workspaceId);
-			if (!valid()) return;
+			if (!valid()) return false;
 			const file = await getWorkspaceFile(path, workspaceId);
-			if (!valid()) return;
+			if (!valid()) return false;
 			target.file = file;
 			if (target.editBuffer === content) { target.isEditing = false; target.editBuffer = ""; }
+			return true;
 		} catch (err) {
 			if (valid()) target.error = err instanceof Error ? err.message : "Failed to save file";
+			return false;
 		} finally {
 			target.isSaving = false;
 			this.notifyPreview();
@@ -584,19 +576,9 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 		}
 	}
 
-    private guardFileMutation(path: string, workspaceId: string | null): boolean {
-        // Relocating a tab changes its key and unmounts its Office engine.
-        // Ask the draft owner before the filesystem mutation, while both the
-        // original file and the mounted engine still exist.
-        return this.previewTabs.some((tab) => (tab.workspaceId ?? null) === workspaceId
-            && (tab.path === path || tab.path.startsWith(`${path}/`))
-            && !!this.wordEditCloseGuard?.(previewTabKey(tab)));
-    }
-
 	async renameItem(oldPath: string, newName: string): Promise<void> {
 		// Navigation may change while a mutation is pending; update only its owner.
 		const workspaceId = this.activeWorkspaceId;
-		if (this.guardFileMutation(oldPath, workspaceId)) return;
 		const parts = oldPath.split("/");
 		parts[parts.length - 1] = newName;
 		const newPath = parts.join("/");
@@ -616,7 +598,6 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 
 	async deleteItem(path: string): Promise<void> {
 		const workspaceId = this.activeWorkspaceId;
-		if (this.guardFileMutation(path, workspaceId)) return;
 		this.isMutating = true;
 		this.emit("change", undefined);
 		try {
@@ -637,7 +618,6 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 
 	async moveItem(sourcePath: string, targetDir: string): Promise<void> {
 		const workspaceId = this.activeWorkspaceId;
-		if (this.guardFileMutation(sourcePath, workspaceId)) return;
 		this.isMutating = true;
 		this.emit("change", undefined);
 		try {

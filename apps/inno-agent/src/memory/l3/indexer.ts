@@ -13,8 +13,8 @@
 import type { L3Backend } from "./l3-backend.js";
 import type { L3Chunk } from "./sqlite-store.js";
 
-/** Bump when the indexed conversation branch/message metadata changes. */
-const SESSION_INDEX_VERSION = 3;
+/** Minimum characters for a chunk to be worth indexing. */
+const MIN_CHUNK_CHARS = 8;
 /** Cap a single chunk so one huge message can't dominate the index. */
 const MAX_CHUNK_CHARS = 4000;
 
@@ -22,7 +22,6 @@ interface ExtractedMessage {
 	role: "user" | "assistant";
 	text: string;
 	ts: number;
-	entryId?: string;
 }
 
 export interface L3IndexMessage {
@@ -54,13 +53,16 @@ function buildChunks(sessionId: string, messages: ExtractedMessage[]): L3Chunk[]
 	let ordinal = 0;
 	for (const m of messages) {
 		for (const piece of splitLong(m.text)) {
+			if (piece.length < MIN_CHUNK_CHARS) {
+				ordinal++;
+				continue;
+			}
 			chunks.push({
 				id: `${sessionId}:${ordinal}`,
 				sessionId,
 				role: m.role,
 				text: piece,
 				ts: m.ts,
-				entryId: m.entryId,
 			});
 			ordinal++;
 		}

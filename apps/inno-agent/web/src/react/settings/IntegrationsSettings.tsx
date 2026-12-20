@@ -95,23 +95,21 @@ function TavilySettings({ settings }: { settings: InnoSettings }) {
 						autoComplete="off"
 					/>
 					<div className="flex min-w-0 flex-wrap items-center gap-2">
-						<Button
-							variant="primary"
+						<button
 							disabled={saving || !dirty}
 							onClick={() => void handleSave()}
-							className="shrink-0"
+							className="flex h-8 shrink-0 items-center rounded-md inno-primary-button px-3 text-xs text-white disabled:opacity-50"
 						>
 							{saving ? t("common.loading") : saved ? t("settings.tavily.saved", "已保存") : t("common.save")}
-						</Button>
+						</button>
 						{hasExistingKey && (
-							<Button
-								variant="secondary"
+							<button
 								disabled={saving}
 								onClick={() => void handleClear()}
-								className="shrink-0"
+								className="flex h-8 shrink-0 items-center rounded-md border border-[var(--inno-border)] px-3 text-xs text-[var(--inno-text-muted)] hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
 							>
 								{t("settings.tavily.clear", "清除")}
-							</Button>
+							</button>
 						)}
 					</div>
 					</>
@@ -278,7 +276,7 @@ function SandboxSettingsCard({ settings }: { settings: InnoSettings }) {
 						<button
 							disabled={saving || (enabled && !hasKey && !apiKey.trim())}
 							onClick={() => void handleSave()}
-							className="shrink-0"
+							className="flex h-8 shrink-0 items-center rounded-md inno-primary-button px-3 text-xs text-white disabled:opacity-50"
 						>
 							{saving ? t("common.loading") : saved ? t("settings.sandbox.saved", "已保存") : t("common.save")}
 						</button>

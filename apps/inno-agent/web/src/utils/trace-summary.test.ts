@@ -84,30 +84,29 @@ describe("compressObject", () => {
 
 describe("foldTraceFlow", () => {
 	const flow = (steps: ChatTraceStep[]) => steps.map((step, index) => ({ step, index }));
-	const shape = (items: ReturnType<typeof foldTraceFlow>) => items.map((item) => item.type === "run" ? `run${item.members.length}` : "step");
+	const shape = (items: ReturnType<typeof foldTraceFlow>) => items.map((item) => item.type === "run" ? `run${item.members.length}:${item.isLiveTail ? "live" : "closed"}` : "step");
 
 	it("never merges a single step", () => {
 		expect(shape(foldTraceFlow(flow([tool("bash")]), true))).toEqual(["step"]);
 	});
 
-	it("folds every run of two or more once the turn is finished", () => {
-		expect(shape(foldTraceFlow(flow([tool("bash"), tool("read"), prose, tool("bash"), tool("bash"), tool("bash")]), true, isText)))
-			.toEqual(["run2", "step", "run3"]);
+	it("folds every run of two or more as closed once the turn is finished", () => {
+		expect(shape(foldTraceFlow(flow([tool("bash"), tool("read"), prose, tool("bash"), tool("bash"), tool("bash")]), false)))
+			.toEqual(["run2:closed", "step", "run3:closed"]);
 	});
 
-	it("keeps the trailing run open while streaming, folding earlier runs once prose follows", () => {
-		expect(shape(foldTraceFlow(flow([tool("bash"), tool("read"), prose, tool("bash"), tool("bash")]), false, isText)))
-			.toEqual(["run2", "step", "step", "step"]);
-		expect(shape(foldTraceFlow(flow([tool("bash"), tool("read")]), false, isText))).toEqual(["step", "step"]);
+	it("marks only the structural trailing group as live", () => {
+		expect(shape(foldTraceFlow(flow([tool("bash"), tool("read"), prose, tool("bash"), tool("bash")]), true)))
+			.toEqual(["run2:closed", "step", "run2:live"]);
+		expect(shape(foldTraceFlow(flow([tool("bash"), tool("read")]), true))).toEqual(["run2:live"]);
+		expect(shape(foldTraceFlow(flow([tool("bash"), tool("read")]), true, true))).toEqual(["run2:closed"]);
 	});
 
-	it("leaves open steps and question steps as their own rows", () => {
-		const running = tool("bash", undefined, { status: "running" });
+	it("keeps question and waiting steps as their own rows", () => {
+		const waiting = tool("bash", undefined, { status: "waiting" });
 		const ask = tool("ask_user_question", undefined, { questionId: "q1" });
-		expect(isFoldableTraceStep(running)).toBe(false);
-		expect(isFoldableTraceStep(ask)).toBe(false);
-		expect(shape(foldTraceFlow(flow([tool("bash"), tool("read"), ask, tool("bash"), tool("read"), running]), true, isText)))
-			.toEqual(["run2", "step", "run2", "step"]);
+		expect(shape(foldTraceFlow(flow([tool("bash"), tool("read"), ask, tool("bash"), tool("read"), waiting]), true)))
+			.toEqual(["run2:closed", "step", "run2:closed", "step"]);
 	});
 });
 

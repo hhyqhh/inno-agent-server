@@ -1,5 +1,4 @@
 import { apiFetch, streamSSE, streamSSEGet } from "./client.js";
-import { readRestoredQuestionPrompt } from "../utils/questionnaire.js";
 import type { CancelledQuestion, ChatAttachments, PermissionDecisionKind, QuestionnaireResult, StreamEventEnvelope, StreamSnapshot } from "../types/chat.js";
 
 /** A chat image already stored in the workspace object store. Bytes never ride in the chat body. */
@@ -35,7 +34,6 @@ export function streamChat(
 	signal?: AbortSignal,
 	images?: ChatImageRef[],
 	attachments?: ChatAttachments,
-	options?: { takeover?: boolean },
 ): AsyncGenerator<StreamEventEnvelope> {
 	return streamSSE<StreamEventEnvelope>("/api/chat/stream", {
 		prompt,
@@ -43,8 +41,6 @@ export function streamChat(
 		clientRequestId,
 		images: wireImages(images),
 		attachments: attachments && (attachments.bindings.length || attachments.loose.length) ? attachments : undefined,
-		takeover: options?.takeover ? true : undefined,
-		restoredQuestionId: readRestoredQuestionPrompt(prompt)?.questionId,
 	}, signal);
 }
 
@@ -69,32 +65,29 @@ export async function getChatStatus(sessionId: string): Promise<{ found: boolean
 	return apiFetch(`/api/chat/status/${encodeURIComponent(sessionId)}`);
 }
 
-export interface SubmitChatQuestionResponse {
-	accepted: boolean;
-	/** The owning turn is gone (server restarted). The persisted card was
-	 *  consumed; the client should resend the answer as a fresh chat turn. */
-	expired?: boolean;
-	/** A durable run resumed from the persisted answer rather than a new user turn. */
-	resumed?: boolean;
-	sessionId?: string;
-}
-
-export async function getChatQueue(): Promise<{ active: ChatQueueItem[]; completed?: Array<{ sessionId: string; turnId: string }> }> {
-	return apiFetch("/api/chat/queue");
+export interface ChatQueueItem {
+	sessionId: string;
+	turnId: string;
+	status: "queued" | "running";
+	questionPending: boolean;
+	promptPreview: string;
+	createdAt: string;
 }
 
 export interface SubmitChatQuestionResponse {
 	accepted: boolean;
 	/** The owning turn is gone. Continue with the structured submission. */
 	expired?: boolean;
+	/** A durable run resumed from its persisted answer. */
+	resumed?: boolean;
 	sessionId?: string;
 	cancelledQuestion?: CancelledQuestion;
 }
 
-export async function submitChatQuestion(sessionId: string, turnId: string, questionId: string, result: QuestionnaireResult, anchorEntryId?: string): Promise<SubmitChatQuestionResponse> {
+export async function submitChatQuestion(sessionId: string, turnId: string, questionId: string, result: QuestionnaireResult): Promise<SubmitChatQuestionResponse> {
 	return apiFetch<SubmitChatQuestionResponse>("/api/chat/question-response", {
 		method: "POST",
-		body: JSON.stringify({ sessionId, turnId, questionId, result, anchorEntryId }),
+		body: JSON.stringify({ sessionId, turnId, questionId, result }),
 	});
 }
 
@@ -111,4 +104,15 @@ export async function submitChatPermission(
 		method: "POST",
 		body: JSON.stringify({ sessionId, turnId, requestId, decision, ...(reason ? { reason } : {}) }),
 	});
+}
+
+/** Render a questionnaire result as a plain user message when the original
+ * turn no longer exists and the answer must start a fresh turn. */
+export function formatQuestionnaireAsPrompt(result: QuestionnaireResult): string {
+	return result.answers
+		.map((answer) => {
+			if (answer.kind === "multi" && answer.selected?.length) return `${answer.question}: ${answer.selected.join(", ")}`;
+			return `${answer.question}: ${answer.answer ?? answer.selected?.join(", ") ?? ""}`;
+		})
+		.join("\n");
 }

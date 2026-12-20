@@ -24,24 +24,6 @@ export interface CheckInRecord {
 	completedOccurrenceIds: string[];
 }
 
-export interface CheckInHistoryItem {
-	occurrenceId: string;
-	jobId: string;
-	jobName: string;
-	scheduledAt: string;
-	status: CheckInOccurrenceStatus;
-	error?: string;
-}
-
-export interface CheckInHistoryDay {
-	date: string;
-	checkedIn: boolean;
-	checkedInAt?: string;
-	completedCount: number;
-	totalCount: number;
-	items: CheckInHistoryItem[];
-}
-
 export interface CheckInOccurrence {
 	occurrenceId: string;
 	jobId: string;
@@ -80,6 +62,24 @@ export interface CheckInStatus {
 	longestStreak: number;
 	totalCount: number;
 	jobs: CheckInJobStatus[];
+}
+
+export interface CheckInHistoryItem {
+	occurrenceId: string;
+	jobId: string;
+	jobName: string;
+	scheduledAt: string;
+	status: CheckInOccurrenceStatus;
+	error?: string;
+}
+
+export interface CheckInHistoryDay {
+	date: string;
+	checkedIn: boolean;
+	checkedInAt?: string;
+	completedCount: number;
+	totalCount: number;
+	items: CheckInHistoryItem[];
 }
 
 export interface CheckInOccurrenceResult {
@@ -142,6 +142,45 @@ export abstract class CheckInStore {
 
 	async list(): Promise<CheckInRecord[]> {
 		return this.readCheckInRecords();
+	}
+
+	/** Read the tenant-scoped occurrence ledger as daily history for the UI.
+	 * No client-provided dates or completion flags are accepted. */
+	async history(): Promise<CheckInHistoryDay[]> {
+		const [records, occurrences, jobs] = await Promise.all([
+			this.readCheckInRecords(),
+			this.listOccurrenceRecords(),
+			this.jobs(),
+		]);
+		const recordByDate = new Map(records.map((record) => [record.date, record]));
+		const jobNameById = new Map(jobs.map((job) => [job.id, job.name]));
+		const itemsByDate = new Map<string, CheckInHistoryItem[]>();
+		for (const record of occurrences) {
+			const items = itemsByDate.get(record.date) ?? [];
+			items.push({
+				occurrenceId: record.occurrenceId,
+				jobId: record.jobId,
+				jobName: jobNameById.get(record.jobId) ?? record.jobId,
+				scheduledAt: record.scheduledAt,
+				status: record.status,
+				...(record.error ? { error: record.error } : {}),
+			});
+			itemsByDate.set(record.date, items);
+		}
+		return [...new Set([...recordByDate.keys(), ...itemsByDate.keys()])]
+			.sort((a, b) => b.localeCompare(a))
+			.map((date) => {
+				const items = (itemsByDate.get(date) ?? []).sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
+				const record = recordByDate.get(date);
+				return {
+					date,
+					checkedIn: Boolean(record),
+					...(record ? { checkedInAt: record.checkedInAt } : {}),
+					completedCount: items.filter((item) => item.status === "success").length,
+					totalCount: items.filter((item) => item.status !== "skipped").length,
+					items,
+				};
+			});
 	}
 
 	async getTodayPlan(now: Date = new Date()): Promise<TodayLearningPlan> {

@@ -33,7 +33,7 @@ export async function handleCheckInsRoutes(
 	}
 
 	if (method === "GET" && url === "/api/checkins/history") {
-		json(res, 200, ctx.checkInStore.history());
+		json(res, 200, await ctx.checkInStore.history());
 		return true;
 	}
 

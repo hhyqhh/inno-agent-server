@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import type { CheckInHistoryDay } from "../../types/checkins.js";
 
 export type CheckInRange = "7d" | "30d" | "1y";
@@ -20,9 +21,6 @@ interface GridCell {
 	day?: CheckInHistoryDay;
 	level: 0 | 1 | 2 | 3 | 4;
 }
-
-const WEEKDAY_LABELS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
-const SHORT_WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 
 function parseDateKey(key: string): Date {
 	const [y, m, d] = key.split("-").map(Number);
@@ -70,14 +68,17 @@ export function CheckInHeatmap({
 	historyByDate,
 	onSelectDate,
 }: CheckInHeatmapProps) {
+	const { t } = useTranslation();
+	const weekdayLabels = [1, 2, 3, 4, 5, 6, 0].map((day) => t(`jobs.weekdays.${day}`));
 	const todayDate = useMemo(() => parseDateKey(today), [today]);
 
 	const yearWeeks = useMemo(() => {
-		const yearStart = new Date(todayDate);
-		yearStart.setDate(todayDate.getDate() - 363);
-		const pad = (yearStart.getDay() + 6) % 7;
-		const gridStart = new Date(yearStart);
-		gridStart.setDate(yearStart.getDate() - pad);
+		// Anchor the final column to the current Monday-based week so today is
+		// always visible; only the remaining days of this week are future cells.
+		const currentWeekStart = new Date(todayDate);
+		currentWeekStart.setDate(todayDate.getDate() - ((todayDate.getDay() + 6) % 7));
+		const gridStart = new Date(currentWeekStart);
+		gridStart.setDate(currentWeekStart.getDate() - 51 * 7);
 
 		const weeks: GridCell[][] = [];
 		for (let w = 0; w < 52; w++) {
@@ -149,8 +150,8 @@ export function CheckInHeatmap({
 					const count = cell.day?.completedCount ?? 0;
 					const checkedIn = Boolean(cell.day?.checkedIn);
 					const statusLabel = isToday
-						? checkedIn ? "已打卡" : "进行中"
-						: checkedIn ? "已打卡" : count > 0 ? "部分完成" : "未打卡";
+						? checkedIn ? t("jobs.checkIn.checkedIn") : t("jobs.checkIn.inProgress")
+						: checkedIn ? t("jobs.checkIn.checkedIn") : count > 0 ? t("jobs.checkIn.partial") : t("jobs.checkIn.notCheckedIn");
 
 					return (
 						<button
@@ -165,7 +166,7 @@ export function CheckInHeatmap({
 						>
 							<div className="flex w-full items-center justify-between">
 								<span className="text-xs font-medium text-[var(--inno-text)]">
-									{isToday ? "今天" : SHORT_WEEKDAYS[cell.date.getDay()]}
+									{isToday ? t("common.today") : t(`jobs.weekdays.${cell.date.getDay()}`)}
 								</span>
 								<span className={`h-2.5 w-2.5 rounded-[3px] ${cellLevelStyle(cell.level)}`} />
 							</div>
@@ -174,7 +175,7 @@ export function CheckInHeatmap({
 									{cell.date.getMonth() + 1}/{cell.date.getDate()}
 								</div>
 								<div className={`mt-0.5 text-xs font-medium ${checkedIn ? "text-[var(--inno-success)]" : "text-[var(--inno-text-muted)]"}`}>
-									{statusLabel} · {count}次
+									{statusLabel} · {t("jobs.checkIn.times", { count })}
 								</div>
 							</div>
 						</button>
@@ -188,7 +189,7 @@ export function CheckInHeatmap({
 		return (
 			<div>
 				<div className="mb-1.5 grid grid-cols-7 gap-1.5 text-center text-xs text-[var(--inno-text-subtle)] select-none">
-					{WEEKDAY_LABELS.map((label) => (
+					{weekdayLabels.map((label) => (
 						<span key={label}>{label}</span>
 					))}
 				</div>
@@ -210,9 +211,9 @@ export function CheckInHeatmap({
 								} ${onDarkFill ? "text-white" : "text-[var(--inno-text)]"}`}
 							>
 								<span className="font-medium tabular-nums">
-									{isToday ? "今天" : `${cell.date.getMonth() + 1}/${cell.date.getDate()}`}
+									{isToday ? t("common.today") : `${cell.date.getMonth() + 1}/${cell.date.getDate()}`}
 								</span>
-								{count > 0 ? <span className="tabular-nums opacity-85">{count}次</span> : null}
+								{count > 0 ? <span className="tabular-nums opacity-85">{t("jobs.checkIn.times", { count })}</span> : null}
 							</button>
 						);
 					})}
@@ -237,7 +238,7 @@ export function CheckInHeatmap({
 										key={cell.key}
 										type="button"
 										disabled={cell.isFuture}
-										title={cell.isFuture ? cell.key : `${cell.key} · ${count} 次执行`}
+										title={cell.isFuture ? cell.key : t("jobs.checkIn.executionTimes", { date: cell.key, count })}
 										onClick={() => onSelectDate(cell.key)}
 										className={`aspect-square w-full rounded-[3px] transition-opacity ${cellLevelStyle(cell.level)} ${
 											cell.isFuture ? "cursor-default opacity-35" : "cursor-pointer hover:ring-1 hover:ring-[var(--inno-text-subtle)]"
@@ -257,18 +258,18 @@ export function CheckInHeatmap({
 							if (show) lastMonth = m;
 							return (
 								<div key={wIdx} className="overflow-visible whitespace-nowrap">
-									{show ? `${m + 1}月` : ""}
+									{show ? t("jobs.checkIn.monthLabel", { month: m + 1 }) : ""}
 								</div>
 							);
 						})}
 					</div>
 
 					<div className="hidden shrink-0 items-center gap-1 text-xs text-[var(--inno-text-subtle)] sm:flex">
-						<span>少</span>
+						<span>{t("jobs.checkIn.less")}</span>
 						{([0, 1, 2, 3, 4] as const).map((lv) => (
 							<span key={lv} className={`inline-block h-2.5 w-2.5 rounded-[2px] ${cellLevelStyle(lv)}`} />
 						))}
-						<span>多</span>
+						<span>{t("jobs.checkIn.more")}</span>
 					</div>
 				</div>
 			</div>

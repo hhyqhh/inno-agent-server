@@ -3,8 +3,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ResizeHandle } from "./ResizeHandle.js";
 
-function pointer(target: HTMLElement | Window, type: string, clientX: number, pointerId = 1) {
-	const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX, clientY: 100 });
+function pointer(target: HTMLElement | Window, type: string, clientX: number, pointerId = 1, buttons = 0, clientY = 100) {
+	const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons, clientX, clientY });
 	Object.defineProperty(event, "pointerId", { value: pointerId });
 	fireEvent(target, event);
 }

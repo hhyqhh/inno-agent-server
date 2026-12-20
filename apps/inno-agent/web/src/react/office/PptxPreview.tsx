@@ -10,7 +10,7 @@ import { Spinner } from "../ui/Spinner.js";
  * Python converter (no LibreOffice). SVGs are shape-only with base64-embedded
  * images, so they inject safely into a plain container.
  */
-const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDetail }) {
+export default function PptxPreview({ file }: { file: WorkspaceFileDetail }) {
 	const { t } = useTranslation();
 	const [slides, setSlides] = useState<PptxSlide[]>([]);
 	const [aspect, setAspect] = useState<number>(16 / 9);
@@ -71,7 +71,7 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 	}
 
 	return (
-		<div data-pptx-viewport className="workspace-scroll h-full overflow-auto bg-[var(--inno-surface-muted)] p-4">
+		<div className="workspace-scroll h-full overflow-auto bg-[var(--inno-surface-muted)] p-4">
 			<div className="mb-3 flex items-center justify-between gap-2">
 				<div className="text-xs text-[var(--inno-text-muted)]">
 					{t("preview.pptxCount", "{{count}} slides", { count: slides.length })}
@@ -83,15 +83,7 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 			</div>
 			<div className="mx-auto flex max-w-4xl flex-col gap-4">
 				{slides.map((slide) => (
-					<div
-						key={slide.index}
-						className="overflow-hidden rounded-lg border border-[var(--inno-border)] bg-white shadow-sm"
-						style={{
-							contentVisibility: "auto",
-							containIntrinsicSize: `auto ${Math.max(180, Math.round(640 / aspect))}px`,
-							contain: "layout style paint",
-						}}
-					>
+					<div key={slide.index} className="overflow-hidden rounded-lg border border-[var(--inno-border)] bg-white shadow-sm">
 						<div className="flex items-center justify-between border-b border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 py-1">
 							<span className="text-[10px] font-medium uppercase tracking-wide text-[var(--inno-text-subtle)]">
 								{t("preview.pptxSlide", "Slide {{n}}", { n: slide.index })}

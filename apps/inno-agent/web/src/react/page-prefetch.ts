@@ -5,7 +5,7 @@ import { notebookStore } from "../stores/notebook-store.js";
 import { skillsStore } from "../stores/skills-store.js";
 
 export type FeaturePageId = Exclude<AppPage, "chat">;
-export type PreloadableModuleId = FeaturePageId | "settings" | "search";
+export type PreloadableModuleId = FeaturePageId | "settings";
 
 const MODULE_LOADERS: Record<PreloadableModuleId, () => Promise<unknown>> = {
 	notebook: () => import("./Notebook.js"),
@@ -13,7 +13,6 @@ const MODULE_LOADERS: Record<PreloadableModuleId, () => Promise<unknown>> = {
 	learner: () => import("./LearnerProfilePanel.js"),
 	jobs: () => import("./JobsPanel.js"),
 	settings: () => import("./settings/SettingsOverlay.js"),
-	search: () => import("./SearchPanel.js"),
 };
 
 const preloadedModules = new Set<PreloadableModuleId>();
@@ -76,7 +75,6 @@ export function scheduleIdlePagePreload(): () => void {
 		"learner",
 		"jobs",
 		"settings",
-		"search",
 	];
 	let cancelled = false;
 	let idleHandle: number | null = null;

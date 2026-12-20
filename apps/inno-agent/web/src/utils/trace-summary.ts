@@ -298,41 +298,37 @@ export interface IndexedTraceStep {
 
 export type TraceFlowItem =
 	| { type: "step"; step: ChatTraceStep; index: number }
-	| { type: "run"; members: IndexedTraceStep[] };
+	| { type: "run"; members: IndexedTraceStep[]; isLiveTail: boolean };
 
-/**
- * Only quiet, settled work is foldable. Open steps keep their live row (the
- * shimmer and partial output are the point), and question steps own cards
- * that are anchored to their row.
- */
-export function isFoldableTraceStep(step: ChatTraceStep): boolean {
-	if (step.kind !== "thinking" && step.kind !== "tool" && step.kind !== "skill") return false;
-	if (isOpenStatus(step.status)) return false;
-	if (step.questionId || step.toolName === "ask_user_question") return false;
-	return true;
+/** Match ZCode's structural boundaries using the tool categories available here. */
+function isGroupableTraceStep(step: ChatTraceStep): boolean {
+	if (step.kind === "thinking") return true;
+	if (step.kind !== "tool") return false;
+	// Approval rows are separate events. Their status changes after the user
+	// decides, but they must keep the same boundary in live and replay views.
+	if (step.id.startsWith("permission:") || step.status === "waiting" || step.questionId || step.toolName === "ask_user_question") return false;
+	const { group } = descriptorFor(step.toolName).descriptor;
+	// The latest learning and Office traces alternate reasoning with local
+	// diagnostics and learner-record writes. These are ordinary grouped work.
+	return group === "read" || group === "search" || group === "research" || group === "modify"
+		|| group === "command" || group === "diagnostics" || group === "record";
 }
 
-/**
- * Group consecutive foldable steps. A run of >= 2 folds when the turn is
- * finished or prose follows it, so the trailing run of a streaming turn stays
- * as individual rows. `isTextStep` marks the prose records that split runs.
- */
-export function foldTraceFlow(
-	flow: IndexedTraceStep[],
-	finished: boolean,
-	isTextStep: (step: ChatTraceStep) => boolean,
-): TraceFlowItem[] {
+export function foldTraceFlow(flow: IndexedTraceStep[], isTurnRunning: boolean, hasTrailingContent = false): TraceFlowItem[] {
 	const items: TraceFlowItem[] = [];
 	let run: IndexedTraceStep[] = [];
-	let runEnd = -1;
-	const flush = () => {
-		if (!run.length) return;
-		if (run.length >= 2 && (finished || lastTextPosition > runEnd)) items.push({ type: "run", members: run });
-		else for (const member of run) items.push({ type: "step", ...member });
+	const flush = (atTail: boolean) => {
+		if (run.length >= 2) {
+			items.push({ type: "run", members: run, isLiveTail: isTurnRunning && atTail });
+		} else if (run.length === 1) {
+			items.push({ type: "step", ...run[0]! });
+		}
 		run = [];
 	};
-	flow.forEach((entry, position) => {
-		if (isFoldableTraceStep(entry.step)) {
+	for (const entry of flow) {
+		// Keep failures visible during execution even when the next step is already active.
+		const liveFailure = isTurnRunning && (entry.step.status === "error" || entry.step.isError);
+		if (!liveFailure && isGroupableTraceStep(entry.step)) {
 			run.push(entry);
 		} else {
 			// Only the structural tail can roll. Open members in an earlier group
@@ -345,12 +341,18 @@ export function foldTraceFlow(
 	return items;
 }
 
-/** `5m44s`, `1s`, `42s`, `1h5m`. Same in every locale, like WorkBuddy. */
-export function formatCompactDuration(durationMs: number): string {
+/** Format compact duration (`5m44s` / `42s` in English; `5 分 44 秒` / `42 秒` in Chinese). */
+export function formatCompactDuration(durationMs: number, locale?: string): string {
 	const totalSeconds = Math.max(1, Math.round(durationMs / 1_000));
 	const hours = Math.floor(totalSeconds / 3_600);
 	const minutes = Math.floor((totalSeconds % 3_600) / 60);
 	const seconds = totalSeconds % 60;
+	const isZh = typeof locale === "string" && locale.toLowerCase().startsWith("zh");
+	if (isZh) {
+		if (hours > 0) return minutes ? `${hours} 小时 ${minutes} 分` : `${hours} 小时`;
+		if (minutes > 0) return seconds ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分`;
+		return `${seconds} 秒`;
+	}
 	if (hours > 0) return minutes ? `${hours}h${minutes}m` : `${hours}h`;
 	if (minutes > 0) return seconds ? `${minutes}m${seconds}s` : `${minutes}m`;
 	return `${seconds}s`;

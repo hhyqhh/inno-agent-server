@@ -369,22 +369,6 @@ export class StreamRegistry {
 		return undefined;
 	}
 
-	listActive(): SessionStreamState[] {
-		const active: SessionStreamState[] = [];
-		for (const state of this.streamsByTurn.values()) {
-			if (ACTIVE_STATUSES.has(state.status)) active.push(state);
-		}
-		return active.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-	}
-
-	listCompleted(): Array<{ sessionId: string; turnId: string }> {
-		const completed = [];
-		for (const [sessionId, turnId] of this.latestTurnBySession) {
-			if (this.streamsByTurn.get(turnId)?.status === "completed") completed.push({ sessionId, turnId });
-		}
-		return completed;
-	}
-
 	publishStreamEvent(state: SessionStreamState, event: ChatStreamEvent): StreamEventEnvelope {
 		if (TERMINAL_TYPES.has(event.type)) throw new Error(`terminal event ${event.type} must use finishTurn()`);
 		if (state.terminalEventPublished) throw new Error("cannot publish after terminal event");
@@ -413,7 +397,6 @@ export class StreamRegistry {
 			event: compacted,
 		};
 		state.history.push(envelope);
-		trimStreamHistory(state);
 		for (const subscriber of [...state.subscribers]) notifySubscriber(state, subscriber, envelope);
 		return envelope;
 	}
@@ -452,26 +435,7 @@ export class StreamRegistry {
 		state.history.push(envelope);
 		for (const subscriber of [...state.subscribers]) notifySubscriber(state, subscriber, envelope);
 		state.subscribers.clear();
-		this.scheduleExpiredTurnCleanup();
 		return envelope;
-	}
-
-	private cleanupTimer: ReturnType<typeof setTimeout> | null = null;
-
-	private scheduleExpiredTurnCleanup(ttlMs = 300_000): void {
-		if (this.cleanupTimer) return;
-		this.cleanupTimer = setTimeout(() => {
-			this.cleanupTimer = null;
-			this.cleanupExpiredTurns(Date.now(), ttlMs);
-			// Re-arm if any non-active turns are still within their TTL window.
-			for (const state of this.streamsByTurn.values()) {
-				if (!ACTIVE_STATUSES.has(state.status)) {
-					this.scheduleExpiredTurnCleanup(ttlMs);
-					break;
-				}
-			}
-		}, ttlMs);
-		this.cleanupTimer.unref();
 	}
 
 	subscribe(state: SessionStreamState, after: number, subscriber: (event: StreamEventEnvelope) => void): () => void {
@@ -523,39 +487,3 @@ export class StreamRegistry {
 }
 
 export const streamRegistry = new StreamRegistry();
-
-const MAX_STREAM_HISTORY_EVENTS = 8_000;
-const MERGEABLE_DELTA_FIELDS: Record<string, string> = {
-	text_delta: "delta",
-	thinking_delta: "delta",
-};
-
-/**
- * Keep per-turn event history bounded on very long streaming turns by
- * coalescing runs of consecutive text/thinking deltas (preserving the latest
- * eventId for `after` replay cursors) and trimming oldest entries if needed.
- */
-function trimStreamHistory(state: SessionStreamState): void {
-	if (state.history.length <= MAX_STREAM_HISTORY_EVENTS) return;
-	const compacted: StreamEventEnvelope[] = [];
-	for (const item of state.history) {
-		const field = MERGEABLE_DELTA_FIELDS[item.event.type];
-		const prev = compacted[compacted.length - 1];
-		if (
-			field && prev && prev.event.type === item.event.type
-			&& typeof prev.event[field] === "string"
-			&& typeof item.event[field] === "string"
-		) {
-			prev.eventId = item.eventId;
-			prev.occurredAt = item.occurredAt;
-			prev.event = { ...prev.event, [field]: (prev.event[field] as string) + (item.event[field] as string) };
-			continue;
-		}
-		compacted.push(item);
-	}
-	if (compacted.length > MAX_STREAM_HISTORY_EVENTS) {
-		state.history = compacted.slice(-MAX_STREAM_HISTORY_EVENTS);
-	} else {
-		state.history = compacted;
-	}
-}

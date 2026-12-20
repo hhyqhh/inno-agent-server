@@ -1,7 +1,9 @@
-import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "motion/react";
-import { ArrowDown, Sparkles } from "lucide-react";
+import { ArrowDown, RotateCcw, Sparkles } from "lucide-react";
+import { Ring } from "ldrs/react";
+import "ldrs/react/Ring.css";
 import { useTranslation } from "react-i18next";
 import type { AttachmentRef, CancelledQuestion, ChatMessage, ChatToolRecord, ChatTraceStep, PendingQuestion } from "../../types/chat.js";
 import { workspaceFileUrl } from "../../api/workspace.js";
@@ -13,15 +15,22 @@ import { buildConversationTurns, ConversationMinimap } from "../ConversationMini
 import type { ConversationSearchTarget } from "./chat-scroll.js";
 import { useStoreSnapshot } from "../hooks.js";
 import {
+	Button,
 	Spinner,
 	Tooltip,
 	useUITransition,
 } from "../ui/index.js";
 import { MessageBubble } from "./MessageBubble.js";
+import { QuestionDialog } from "../QuestionDialog.js";
 import { JobStreamBubbles } from "./JobStreamBubbles.js";
 import { StreamingBubbles } from "./StreamingBubbles.js";
-import { answeredQuestionnaireFromTool } from "../../utils/questionnaire.js";
+import { TodoWidget, extractTodoTasks } from "./TodoWidget.js";
+import { answeredQuestionnaireFromTool, readRestoredQuestionPrompt } from "../../utils/questionnaire.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
+import { finalizeTraceSteps, traceStepsFromEvents, traceStepsFromLegacy } from "../../utils/chat-trace.js";
+import { formatInterruptTime } from "./trace-format.js";
+import { officeDeliverables, type OfficeDeliverable } from "../../utils/office-deliverables.js";
+import { OfficeDocumentCards } from "./OfficeDocumentCards.js";
 
 function traceContainsAssistantText(message: ChatMessage): boolean {
 	if (message.trace?.some((step) => (step.kind === "progress" || step.kind === "answer") && Boolean(step.text?.trim()))) return true;
@@ -121,6 +130,7 @@ interface ChatConversationProps {
 		activeTools?: ChatToolRecord[];
 		completedTools?: ChatToolRecord[];
 		pendingQuestion: PendingQuestion | null;
+		pendingPermission?: unknown;
 	};
 	/** Collapse user messages to their first line (job-prompt turns). */
 	collapseUserMessages?: boolean;
@@ -132,11 +142,15 @@ interface ChatConversationProps {
 	searchTarget?: ConversationSearchTarget | null;
 	onSearchTargetHandled?: (target: ConversationSearchTarget) => void;
 	onScroll: () => void;
+	onWheel: () => void;
+	onTouchStart: () => void;
+	onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
 	onPauseAutoScroll: () => void;
 	showLatestButton: boolean;
 	onJumpToLatest: () => void;
 	questionHint: ReactNode;
 	busyBlocker: ReactNode;
+	smartToast: ReactNode;
 	composer: ReactNode;
 	/** "随便问问" entry icon, rendered in the conversation header. */
 	btwControl?: ReactNode;
@@ -157,6 +171,8 @@ interface ChatConversationProps {
 	sessionOpening?: boolean;
 	/** Existing-workspace switcher rendered next to the title. */
 	workspaceControl?: ReactNode;
+	/** App-level title bar mount. Undefined keeps the header inline. */
+	desktopHeaderHost?: HTMLDivElement | null;
 	/** Reserve room for the floating workspace toggle when collapsed. */
 	workspaceCollapsed?: boolean;
 	/** When the session sidebar is collapsed its floating expand button overlaps the header's left edge. */
@@ -169,11 +185,7 @@ const LIVE_HISTORY_TURNS_PER_FRAME = 2;
 const LIVE_HISTORY_INITIAL_DELAY_MS = 120;
 const SEARCH_HIGHLIGHT_MS = 3000;
 
-function LiveTodoWidget({
-	messages,
-	activeTools,
-	completedTools,
-}: {
+function LiveTodoWidget({ messages, activeTools, completedTools }: {
 	messages: ChatMessage[];
 	activeTools?: ChatToolRecord[];
 	completedTools?: ChatToolRecord[];
@@ -185,11 +197,7 @@ function LiveTodoWidget({
 	const resolvedActiveTools = activeTools ?? storeTools.activeTools;
 	const resolvedCompletedTools = completedTools ?? storeTools.completedTools;
 	const todoTasks = useMemo(
-		() => extractTodoTasks({
-			messages,
-			activeTools: resolvedActiveTools,
-			completedTools: resolvedCompletedTools,
-		}),
+		() => extractTodoTasks({ messages, activeTools: resolvedActiveTools, completedTools: resolvedCompletedTools }),
 		[messages, resolvedActiveTools, resolvedCompletedTools],
 	);
 	return todoTasks ? <TodoWidget tasks={todoTasks} /> : null;
@@ -242,8 +250,6 @@ const SettledMessageRow = memo(function SettledMessageRow({
 	onOpenDocument?: (file: OfficeDeliverable) => void;
 	onRetry: () => void;
 }) {
-	// Memoize the deliverable cards per row so a parent re-render does not
-	// allocate a fresh JSX element and defeat MessageBubble's React.memo.
 	const resultContent = useMemo(
 		() => (onOpenDocument && documents.length ? <OfficeDocumentCards files={documents} onOpen={onOpenDocument} /> : undefined),
 		[documents, onOpenDocument],
@@ -290,11 +296,15 @@ export const ChatConversation = memo(function ChatConversation({
 	searchTarget,
 	onSearchTargetHandled,
 	onScroll,
+	onWheel,
+	onTouchStart,
+	onPointerDown,
 	onPauseAutoScroll,
 	showLatestButton,
 	onJumpToLatest,
 	questionHint,
 	busyBlocker,
+	smartToast,
 	composer,
 	btwControl,
 	btwPanel,
@@ -451,15 +461,6 @@ export const ChatConversation = memo(function ChatConversation({
 		() => new Map(conversationTurns.map((turn) => [turn.startMessageIndex, turn.index])),
 		[conversationTurns],
 	);
-	const turnStartByMessageIndex = useMemo(() => {
-		const map = new Map<number, number>();
-		for (const turn of conversationTurns) {
-			for (let index = turn.startMessageIndex; index <= turn.endMessageIndex; index += 1) {
-				map.set(index, turn.startMessageIndex);
-			}
-		}
-		return map;
-	}, [conversationTurns]);
 	const lastAssistantMessageIndexes = useMemo(() => {
 		const indexes = new Set<number>();
 		for (const turn of conversationTurns) {
@@ -477,6 +478,8 @@ export const ChatConversation = memo(function ChatConversation({
 	// a transition-scheduled render so React can slice the expensive mount
 	// across frames while StreamingBubbles keeps showing the finished stream.
 	const liveTurn = chat.isSending || (chat.jobStreaming && chat.jobStreamInCurrentSession);
+	const liveChatTurn = chat.isSending && !chat.isRestoringQuestionTurn && !chat.jobStreamInCurrentSession;
+	const showLatestActivityRing = liveTurn || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission);
 	const settledLiveTurn = useDeferredValue(liveTurn);
 	const activeTurnStartMessage = settledLiveTurn ? conversationTurns.at(-1)?.startMessageIndex : undefined;
 	// The assistant record for a finished stream mounts at the same render the
@@ -485,7 +488,7 @@ export const ChatConversation = memo(function ChatConversation({
 	const skipFadeKeysRef = useRef<Set<string>>(new Set());
 	const wasLiveTurnRef = useRef(liveTurn);
 	const knownKeysRef = useRef<Set<string>>(new Set());
-	const currentKeys = chat.messages.map((message, index) => `${message.timestamp}-${index}`);
+	const currentKeys = chat.messages.map((message, index) => `${message.renderKey ?? message.entryId ?? message.timestamp}-${index}`);
 	// Fresh conversation load: none of the previously seen keys survive, so
 	// per-turn flags (skip fade, live body shape) must not leak across chats.
 	if (knownKeysRef.current.size > 0 && !currentKeys.some((key) => knownKeysRef.current.has(key))) {
@@ -495,7 +498,7 @@ export const ChatConversation = memo(function ChatConversation({
 	if (wasLiveTurnRef.current && !liveTurn) {
 		for (let index = chat.messages.length - 1; index >= 0; index -= 1) {
 			if (chat.messages[index]?.role === "assistant") {
-				skipFadeKeysRef.current.add(`${chat.messages[index].timestamp}-${index}`);
+				skipFadeKeysRef.current.add(`${chat.messages[index].renderKey ?? chat.messages[index].entryId ?? chat.messages[index].timestamp}-${index}`);
 				break;
 			}
 		}
@@ -521,7 +524,10 @@ export const ChatConversation = memo(function ChatConversation({
 			const cancelledQuestions: CancelledQuestion[] = [];
 			for (let index = turn.startMessageIndex; index <= turn.endMessageIndex; index += 1) {
 				const message = chat.messages[index];
-				if (message?.role === "assistant") assistantIndexes.push(index);
+				// Background notifications remain standalone rows instead of being
+				// folded into the main assistant turn's trace owner.
+				const isStandaloneNotification = Boolean(message?.notificationKind || message?.content?.startsWith("📌 旁注问答"));
+				if (message?.role === "assistant" && !isStandaloneNotification) assistantIndexes.push(index);
 				if (message?.cancelledQuestions) cancelledQuestions.push(...message.cancelledQuestions);
 			}
 			const traceCandidates = assistantIndexes.filter((index) => {
@@ -606,8 +612,33 @@ export const ChatConversation = memo(function ChatConversation({
 			if (inheritedInterruptedAt !== undefined) interruptedAtByOwner.set(effectiveOwner, inheritedInterruptedAt);
 			if (allQuestionnaires.length) questionnairesByOwner.set(effectiveOwner, allQuestionnaires);
 		}
-		return { coveredAssistantIndexes, actionOwnerIndexes, questionnairesByOwner };
-	}, [chat.messages, conversationTurns]);
+		return {
+			coveredAssistantIndexes,
+			coveredUserIndexes,
+			actionOwnerIndexes,
+			resumedAssistantIndexes,
+			continuationIndexes,
+			cancelledQuestionsByOwner,
+			questionnairesByOwner,
+			prependedStepsByOwner,
+			interruptedAtByOwner,
+			prependedStepsByTurnStart,
+			interruptedAtByTurnStart,
+			restoredQuestionnairesByTurnStart,
+		};
+	}, [chat.messages, conversationTurns, liveChatTurn, t]);
+	const lastTurnStart = conversationTurns.at(-1)?.startMessageIndex;
+	const lastTurnAssistantOwnerIndex = useMemo(() => {
+		const lastTurn = conversationTurns.at(-1);
+		if (!lastTurn) return -1;
+		for (let index = lastTurn.startMessageIndex; index <= lastTurn.endMessageIndex; index += 1) {
+			if (traceTurnPresentation.actionOwnerIndexes.has(index)) return index;
+		}
+		for (let index = lastTurn.endMessageIndex; index >= lastTurn.startMessageIndex; index -= 1) {
+			if (chat.messages[index]?.role === "assistant" && !traceTurnPresentation.coveredAssistantIndexes.has(index)) return index;
+		}
+		return -1;
+	}, [chat.messages, conversationTurns, traceTurnPresentation]);
 	// The message that carries "regenerate": the last visible assistant record of
 	// the final turn. A trailing record folded into the trace timeline (e.g. a
 	// scheduler push merged into the previous turn) renders nothing, so anchoring
@@ -666,12 +697,16 @@ export const ChatConversation = memo(function ChatConversation({
 	return (
 		<section className="relative flex h-full min-h-0 min-w-0 flex-col overflow-clip bg-[var(--inno-chat-bg)]">
 			{topOverlay}
+			{smartToast}
 			{renderedConversationHeader}
 			<div className="conversation-stage relative flex-1 min-h-0">
 				{queuePanel}
 				<div
 					ref={scrollRef}
 					onScroll={onScroll}
+					onWheel={onWheel}
+					onTouchStart={onTouchStart}
+					onPointerDown={onPointerDown}
 					className="chat-scroll h-full min-h-0 overflow-y-scroll px-4 pt-4"
 				>
 					<div ref={historyContentRef} data-conversation-content data-edit-disabled={chat.isSending || chat.pendingQuestion ? "true" : undefined} className="mx-auto flex min-w-0 max-w-[780px] flex-col gap-3">
@@ -693,43 +728,80 @@ export const ChatConversation = memo(function ChatConversation({
 						{(() => {
 							const channels = new Set(chat.messages.map((message) => message.channel).filter(Boolean));
 							const multiChannel = channels.size > 1;
-							return chat.messages.map((message, index) => {
+							const rows = chat.messages.slice(firstVisibleMessage).map((message, visibleIndex) => {
+								const index = firstVisibleMessage + visibleIndex;
 								const turnIndex = turnIndexByStartMessage.get(index);
-								const messageKey = `${message.timestamp}-${index}`;
+								const messageKey = `${message.renderKey ?? message.entryId ?? message.timestamp}-${index}`;
+								if (message.role === "user" && traceTurnPresentation.coveredUserIndexes.has(index)) return null;
 								if (message.role === "assistant" && traceTurnPresentation.coveredAssistantIndexes.has(index)) return null;
-								// The canonical assistant record can arrive just before the
-								// terminal stream event. Keep the live trace as the only
-								// visible representation until the turn is finalized, so the
-								// trace does not briefly duplicate or change its geometry.
+								// Keep the live trace as the only visible representation until
+								// the canonical assistant record has settled.
 								if (settledLiveTurn && index === chat.messages.length - 1 && message.role === "assistant") return null;
 								const isActiveTurnAssistant = activeTurnStartMessage !== undefined && index >= activeTurnStartMessage && message.role === "assistant";
 								const isTurnActionOwner = lastAssistantMessageIndexes.has(index) || traceTurnPresentation.actionOwnerIndexes.has(index);
 								const showActions = message.role === "user" || (isTurnActionOwner && !isActiveTurnAssistant);
-								const documents = !isActiveTurnAssistant ? documentsByOwner.get(index) ?? [] : [];
+								const documents = !isActiveTurnAssistant ? documentsByOwner.get(index) ?? EMPTY_DOCUMENTS : EMPTY_DOCUMENTS;
 								return (
-									<div key={messageKey} data-conversation-turn={turnIndex} data-entry-id={message.entryId}>
-										<MessageBubble
-											message={message}
-											collapseUserToFirstLine={collapseUserMessages}
-											animateEntry={!skipFadeKeysRef.current.has(messageKey)}
-											liveBodies={skipFadeKeysRef.current.has(messageKey)}
-											showChannel={multiChannel}
-											resolveAttachmentUrl={resolveAttachmentUrl}
-											onOpenAttachment={onOpenAttachment}
-											onOpenSkill={onOpenSkill}
-												onEdit={chat.isSending || chat.pendingQuestion ? undefined : onEditMessage}
-											showRetry={canRetry && index === retryOwnerIndex}
-											showActions={showActions}
-											answeredQuestionnaires={traceTurnPresentation.questionnairesByOwner.get(index)}
-											resultContent={onOpenDocument && documents.length ? <OfficeDocumentCards files={documents} onOpen={onOpenDocument} /> : undefined}
-											onRetry={onRetry}
-										/>
-									</div>
+									<SettledMessageRow
+										key={messageKey}
+										turnIndex={turnIndex}
+										message={message}
+										collapseUserToFirstLine={collapseUserMessages}
+										animateEntry={!skipFadeKeysRef.current.has(messageKey)}
+										liveBodies={skipFadeKeysRef.current.has(messageKey)}
+										showChannel={multiChannel}
+										resolveAttachmentUrl={resolveAttachmentUrl}
+										onOpenAttachment={onOpenAttachment}
+										onOpenSkill={onOpenSkill}
+										onEdit={chat.isSending || chat.pendingQuestion ? undefined : onEditMessage}
+										showRetry={canRetry && index === retryOwnerIndex}
+										showActions={showActions}
+										followedByRestoredAnswer={traceTurnPresentation.resumedAssistantIndexes.has(index)}
+										resumedQuestionTurn={traceTurnPresentation.continuationIndexes.has(index)}
+										interruptedAt={traceTurnPresentation.interruptedAtByOwner.get(index)}
+										prependedTraceSteps={traceTurnPresentation.prependedStepsByOwner.get(index)}
+										cancelledQuestions={traceTurnPresentation.cancelledQuestionsByOwner.get(index)}
+										answeredQuestionnaires={traceTurnPresentation.questionnairesByOwner.get(index)}
+										pendingQuestion={!liveTurn && index === lastTurnAssistantOwnerIndex ? chat.pendingQuestion : undefined}
+										documents={documents}
+										onOpenDocument={onOpenDocument}
+										onRetry={onRetry}
+									/>
 								);
 							});
+							const lastMessage = chat.messages.at(-1);
+							const showUnansweredUserNotice = Boolean(
+								!liveTurn && !chat.isLoadingHistory && !chat.pendingQuestion && !chat.pendingPermission
+								&& lastMessage && lastMessage.role === "user" && !lastMessage.transient
+								&& !readRestoredQuestionPrompt(lastMessage.content),
+							);
+							const unansweredInterruptLabel = showUnansweredUserNotice && lastMessage ? formatInterruptTime(lastMessage.timestamp) : null;
+							return (
+								<>
+									{rows}
+									{showUnansweredUserNotice ? (
+										<div className="inno-trace-settled-header flex items-center justify-between gap-2 py-1" role="status">
+											<div className="inno-trace-work-status">
+												<span>{t("chat.trace.workStatus.incompleteShort", "未完成")}</span>
+												{unansweredInterruptLabel ? <span className="inno-trace-work-duration">· {t("chat.trace.workStatus.interruptedAt", "{{time}} 曾中断", { time: unansweredInterruptLabel })}</span> : null}
+											</div>
+											{canRetry ? <Button variant="ghost" size="xs" onClick={onRetry}><RotateCcw size={12} aria-hidden="true" /><span>{t("common.retry", "重试")}</span></Button> : null}
+										</div>
+									) : null}
+									{!liveTurn && lastTurnAssistantOwnerIndex < 0 && chat.pendingQuestion ? <QuestionDialog pending={chat.pendingQuestion} /> : null}
+								</>
+							);
 						})()}
 
-						{!chat.jobStreamInCurrentSession ? <StreamingBubbles onOpenSkill={onOpenSkill} holdCompleted={settledLiveTurn} /> : null}
+						{!chat.jobStreamInCurrentSession ? (
+							<StreamingBubbles
+								onOpenSkill={onOpenSkill}
+								holdCompleted={settledLiveTurn}
+								prependedTraceSteps={lastTurnStart !== undefined ? traceTurnPresentation.prependedStepsByTurnStart.get(lastTurnStart) : undefined}
+								interruptedAt={lastTurnStart !== undefined ? traceTurnPresentation.interruptedAtByTurnStart.get(lastTurnStart) : undefined}
+								restoredQuestionnaires={lastTurnStart !== undefined ? traceTurnPresentation.restoredQuestionnairesByTurnStart.get(lastTurnStart) : undefined}
+							/>
+						) : null}
 						<JobStreamBubbles holdCompleted={settledLiveTurn} />
 					</div>
 				</div>
@@ -740,9 +812,13 @@ export const ChatConversation = memo(function ChatConversation({
 							<button
 								type="button"
 								className="inno-latest-button"
+								data-active={showLatestActivityRing ? "true" : undefined}
 								aria-label={t("chat.trace.jumpToLatest", "回到最新位置")}
 								onClick={onJumpToLatest}
 							>
+								{showLatestActivityRing ? (
+									<span className="inno-latest-ring" aria-hidden="true"><Ring size={30} stroke={2} speed={1.6} bgOpacity={0.18} color="var(--inno-accent)" /></span>
+								) : null}
 								<ArrowDown size={15} aria-hidden="true" />
 							</button>
 						</div>
@@ -754,6 +830,7 @@ export const ChatConversation = memo(function ChatConversation({
 								{busyBlocker}
 							</div>
 						) : null}
+						<LiveTodoWidget messages={chat.messages} activeTools={chat.activeTools} completedTools={chat.completedTools} />
 						{wsError ? <p className="mb-2 text-xs text-[var(--inno-danger)]">{wsError}</p> : null}
 						<div className="inno-conversation-composer-wrap">
 							<div className="inno-conversation-composer-mask" aria-hidden="true" />

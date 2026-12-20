@@ -3,62 +3,37 @@ import {
 	canOpenWorkspaceBesideSidebar,
 	CHAT_BASELINE_WIDTH,
 	CHAT_ONLY_BP,
-	DESKTOP_SIDEBAR_CONTENT_WIDTH,
-	DESKTOP_SIDEBAR_EXPANDED_MIN_WIDTH,
-	DESKTOP_SIDEBAR_RAIL_WIDTH,
-	DESKTOP_SIDEBAR_WIDTH,
 	fitPanelLayout,
 	getEffectiveSidebarWidth,
 	getMaximumSidebarWidth,
 	getMaximumWorkspaceWidth,
 	getSidebarLayoutWidth,
+	hasWorkbenchSidebar,
 	resolveWorkspaceModeForViewport,
 	SIDEBAR_WIDTH,
 	WORKSPACE_QUARTER_MIN_WIDTH,
 } from "./app-layout.js";
 
 describe("fitPanelLayout", () => {
-	it("lets the desktop center shrink to 560px while both side panels stay open", () => {
-		expect(fitPanelLayout(1178, false, "half", 520, true)).toEqual({
-			sidebarCollapsed: false, workspaceMode: "half", workspaceWidth: 320,
-		});
-		expect(getMaximumWorkspaceWidth(1046, false, "half", true)).toBe(320);
-		// One pixel below the quarter-panel boundary still cannot fit a split.
-		expect(fitPanelLayout(851, true, "quarter", 240, true)).toBeNull();
-	});
-
-	it("keeps the browser sidebar dimensions and gives Electron a persistent rail", () => {
+	it("keeps the browser sidebar dimensions", () => {
 		expect(getSidebarLayoutWidth(false)).toBe(SIDEBAR_WIDTH);
 		expect(getSidebarLayoutWidth(true)).toBe(0);
-		expect(getSidebarLayoutWidth(false, true)).toBe(DESKTOP_SIDEBAR_RAIL_WIDTH + DESKTOP_SIDEBAR_CONTENT_WIDTH);
-		expect(getSidebarLayoutWidth(true, true)).toBe(DESKTOP_SIDEBAR_RAIL_WIDTH);
-		expect(DESKTOP_SIDEBAR_WIDTH).toBe(298);
-		expect(DESKTOP_SIDEBAR_EXPANDED_MIN_WIDTH).toBe(CHAT_BASELINE_WIDTH + DESKTOP_SIDEBAR_WIDTH);
 	});
 
-	it("fits desktop workspace splits around the rail and collapsible Chat panel", () => {
-		expect(getMaximumWorkspaceWidth(828, true, "quarter", true)).toBe(348);
-		expect(fitPanelLayout(778, false, "half", 560, true)).toEqual({
-			sidebarCollapsed: true,
-			workspaceMode: "quarter",
-			workspaceWidth: 298,
-		});
-		expect(fitPanelLayout(851, false, "quarter", 300, true)).toBeNull();
-		expect(fitPanelLayout(852, true, "quarter", 300, true)).toEqual({
-			sidebarCollapsed: true,
-			workspaceMode: "quarter",
-			workspaceWidth: 240,
-		});
-		expect(canOpenWorkspaceBesideSidebar(CHAT_BASELINE_WIDTH + DESKTOP_SIDEBAR_WIDTH + 239, 300, true)).toBe(false);
-		expect(canOpenWorkspaceBesideSidebar(CHAT_BASELINE_WIDTH + DESKTOP_SIDEBAR_WIDTH + 240, 300, true)).toBe(true);
+	it("enables the 52px workbench rail above the browser breakpoint", () => {
+		expect(hasWorkbenchSidebar(CHAT_ONLY_BP, false)).toBe(false);
+		expect(hasWorkbenchSidebar(CHAT_ONLY_BP + 1, false)).toBe(true);
+		expect(hasWorkbenchSidebar(375, true)).toBe(true);
+		expect(getSidebarLayoutWidth(false, true)).toBe(298);
+		expect(getSidebarLayoutWidth(true, true)).toBe(52);
 	});
 
-	it("accounts for the resized sidebar when fitting chat and the workspace", () => {
-		expect(getSidebarLayoutWidth(false, true, 400)).toBe(452);
-		expect(getSidebarLayoutWidth(true, true, 400)).toBe(52);
-		expect(getMaximumWorkspaceWidth(1360, false, "half", true, 400)).toBe(348);
-		expect(fitPanelLayout(1360, false, "half", 520, true, 400)).toEqual({ sidebarCollapsed: false, workspaceMode: "half", workspaceWidth: 348 });
-		expect(canOpenWorkspaceBesideSidebar(1160, 300, true, 400)).toBe(false);
+	it("accounts for the merged workbench workspace inset when fitting", () => {
+		expect(fitPanelLayout(1328, false, "half", 920, true)).toEqual({
+			sidebarCollapsed: false,
+			workspaceMode: "half",
+			workspaceWidth: 605,
+		});
 	});
 
 	it("bounds sidebar sizing and gives a floating preview its own viewport space", () => {

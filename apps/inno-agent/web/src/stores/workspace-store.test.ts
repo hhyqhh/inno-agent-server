@@ -247,27 +247,6 @@ describe("workspace preview tabs", () => {
 		expect(workspaceStore.activePreviewPath).toBeNull();
 	});
 
-	it("wordEditCloseGuard vetoes closing the protected tab and survives bulk closes", async () => {
-		await workspaceStore.selectFile("a.ts");
-		await workspaceStore.selectFile("b.md");
-		await workspaceStore.selectFile("docs/c.ts");
-		const guarded = previewTabKey({ path: "b.md", workspaceId: null });
-		workspaceStore.wordEditCloseGuard = (tabKey) => tabKey === guarded;
-		try {
-			workspaceStore.closePreview(guarded);
-			expect(workspaceStore.previewTabs.map((tab) => tab.path)).toEqual(["a.ts", "b.md", "docs/c.ts"]);
-			workspaceStore.closeOtherPreviews("docs/c.ts");
-			expect(workspaceStore.previewTabs.map((tab) => tab.path)).toEqual(["b.md", "docs/c.ts"]);
-			workspaceStore.closeAllPreviews();
-			expect(workspaceStore.previewTabs.map((tab) => tab.path)).toEqual(["b.md"]);
-			expect(workspaceStore.activePreviewPath).toBe(guarded);
-		} finally {
-			workspaceStore.wordEditCloseGuard = null;
-		}
-		workspaceStore.closePreview(guarded);
-		expect(workspaceStore.previewTabs).toEqual([]);
-	});
-
 	it("follows renames in open tabs, including the active path", async () => {
 		await workspaceStore.selectFile("docs/a.ts");
 		api.renameWorkspaceItem.mockResolvedValue({});
@@ -381,7 +360,7 @@ describe("workspace preview tabs", () => {
 		workspaceStore.activatePreview("b.md");
 		api.getWorkspaceFile.mockImplementation(async (path: string) => fileDetail(path, `saved ${path}`));
 		resolveSave({ path: "a.ts", saved: true, size: 5, updatedAt: "2026-01-01T00:00:00.000Z" });
-		await saving;
+		await expect(saving).resolves.toBe(true);
 		const tabA = workspaceStore.previewTabs[0];
 		expect(tabA.file?.content).toBe("saved a.ts");
 		expect(tabA.isEditing).toBe(false);
@@ -389,6 +368,24 @@ describe("workspace preview tabs", () => {
 		const tabB = workspaceStore.previewTabs[1];
 		expect(tabB.file?.content).toBe("content of b.md");
 		expect(tabB.isEditing).toBe(false);
+	});
+
+	it("returns failure to the caller when a save fails after switching tabs", async () => {
+		await workspaceStore.selectFile("a.ts");
+		await workspaceStore.selectFile("b.md");
+		workspaceStore.activatePreview("a.ts");
+		workspaceStore.startEditing();
+		workspaceStore.updateEditBuffer("new a");
+		const write = deferred<unknown>();
+		api.saveWorkspaceFile.mockReturnValueOnce(write.promise);
+		const saving = workspaceStore.saveFile();
+		workspaceStore.activatePreview("b.md");
+		write.reject(new Error("disk full"));
+
+		await expect(saving).resolves.toBe(false);
+		expect(workspaceStore.previewTabs[0].error).toBe("disk full");
+		expect(workspaceStore.previewTabs[1].error).toBe("");
+		expect(workspaceStore.previewError).toBe("");
 	});
 
 	it("reports load errors on the tab without dropping it", async () => {
@@ -463,19 +460,4 @@ describe("workspace preview tabs", () => {
 		expect(workspaceStore.streamingPreview).toBeNull();
 		expect(workspaceStore.activePreviewPath).toBe("a.ts");
 	});
-    it("guards rename, move and delete before mutating a dirty Office file", async () => {
-        const store = new WorkspaceStoreImpl();
-        store.activeWorkspaceId = "owner";
-        api.getWorkspaceFile.mockResolvedValue(fileDetail("folder/a.xlsx", ""));
-        await store.selectFile("folder/a.xlsx");
-        store.wordEditCloseGuard = vi.fn().mockReturnValue(true);
-        api.renameWorkspaceItem.mockClear(); api.moveWorkspaceItem.mockClear(); api.deleteWorkspaceItem.mockClear();
-        await store.renameItem("folder/a.xlsx", "b.xlsx");
-        await store.moveItem("folder", "elsewhere");
-        await store.deleteItem("folder");
-        expect(api.renameWorkspaceItem).not.toHaveBeenCalled();
-        expect(api.moveWorkspaceItem).not.toHaveBeenCalled();
-        expect(api.deleteWorkspaceItem).not.toHaveBeenCalled();
-        expect(store.wordEditCloseGuard).toHaveBeenCalledTimes(3);
-    });
 });

@@ -1,5 +1,3 @@
-import { warmWordPreviews, stopWordPreviews, closeWordPreviews } from "./office/word-preview.js";
-import { killSharedUnoSidecar } from "./office/uno-sidecar.js";
 // Register source-map-support so that compiled JS stack traces and
 // pino-caller call sites map back to the original TS source locations.
 import "source-map-support/register.js";
@@ -41,7 +39,7 @@ import { PgCheckInStore, type CheckInStore } from "./checkins/check-in-store.js"
 import { TenantCronScheduler } from "./scheduler/tenant-cron-scheduler.js";
 import { HttpError, json, readBody } from "./server/http-helpers.js";
 import { serveStatic } from "./server/static-serve.js";
-import { createRouteDispatcher, requiresAgent } from "./server/route-dispatch.js";
+import { createRouteDispatcher } from "./server/route-dispatch.js";
 import {
 	safeJoinReal,
 	slugifySkillName,
@@ -508,7 +506,8 @@ async function ensureBootstrapped(): Promise<void> {
 		bootstrapPromise = null; // allow retry on next request
 		throw err;
 	});
-	return agentReadyPromise;
+
+	return bootstrapPromise;
 }
 
 // ---------------------------------------------------------------------------
@@ -866,8 +865,8 @@ async function recordJobRunSession(sessionId: string, req?: HttpReq): Promise<vo
  *
  * Two passes, both guarded by `_pendingAutoTopics`:
  * 1. First pass: no topic recorded yet and ≥2 messages (the first exchange).
- *    Ask the model for a useful title as soon as the first reply is available;
- *    fall back to the user's first-message preview if generation fails.
+ *    Persist the user's first-message preview immediately so the UI never
+ *    shows a model-generated placeholder or a session-file id.
  * 2. Upgrade pass: the existing preview is auto-generated (never a manual
  *    rename), hasn't been upgraded yet, and the conversation has grown to
  *    TOPIC_UPGRADE_MESSAGE_THRESHOLD messages — generate a richer summary
@@ -1443,14 +1442,11 @@ const server = createServer(async (req, response) => {
 		}
 
 		// --- Lazy bootstrap on first API request ---
-		// Data APIs only need application stores. Agent hooks must not block
-		// history, file previews, settings, search, or terminal access.
+		// All /api/* endpoints need the agent session and data stores.
 		// Static files and SPA fallback skip this so no directories are
 		// created until the user actually interacts with the web UI.
 		if (url.startsWith("/api/")) {
 			await ensureBootstrapped();
-			if (requiresAgent(method, url)) await ensureAgentReady();
-			if (res.destroyed) return;
 		}
 
 		if (await dispatchRoutes(req, res, method, url)) return;
@@ -1533,7 +1529,6 @@ const gracefulShutdown = createGracefulShutdownHandler({
 		logger.info("[inno-server] graceful shutdown complete");
 	},
 });
-process.once("exit", stopWordPreviews);
 process.on("SIGTERM", gracefulShutdown);
 process.on("SIGINT", gracefulShutdown);
 

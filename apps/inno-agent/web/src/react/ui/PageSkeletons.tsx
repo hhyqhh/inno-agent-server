@@ -120,42 +120,6 @@ export function SkillsBodySkeleton({
 	);
 }
 
-const PLUGIN_GROUP_COUNTS = [4, 2] as const;
-
-export function PluginsBodySkeleton() {
-	return (
-		<div className="space-y-7" role="status" aria-busy="true">
-			{PLUGIN_GROUP_COUNTS.map((count, groupIdx) => (
-				<section key={groupIdx} className="space-y-3">
-					<div className="flex items-center gap-2">
-						<Skeleton className="h-4 w-24" />
-						<Skeleton className="h-3.5 w-5" />
-					</div>
-					<div className="grid grid-cols-1 gap-x-6 gap-y-3 md:grid-cols-2">
-						{Array.from({ length: count }).map((_, idx) => (
-							<div
-								key={idx}
-								className="flex items-center gap-3.5 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3.5 py-3"
-							>
-								<Skeleton className="h-10 w-10 shrink-0 rounded-lg" />
-								<div className="min-w-0 flex-1 space-y-2">
-									<div className="flex items-center gap-2">
-										<Skeleton className="h-4 w-32" />
-										{groupIdx === 0 && idx === 0 ? <Skeleton className="h-4 w-12 rounded-full" /> : null}
-									</div>
-									<Skeleton className="h-3 w-5/6" />
-									<Skeleton className="h-3 w-2/5" />
-								</div>
-								<Skeleton className="h-5 w-9 shrink-0 rounded-full" />
-							</div>
-						))}
-					</div>
-				</section>
-			))}
-		</div>
-	);
-}
-
 export function LearnerBodySkeleton() {
 	return (
 		<div className="space-y-5" role="status" aria-busy="true">

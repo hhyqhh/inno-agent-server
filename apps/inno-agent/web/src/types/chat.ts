@@ -148,6 +148,13 @@ export interface PendingQuestion {
 	restored?: boolean;
 }
 
+export interface CancelledQuestion {
+	questionId: string;
+	params: unknown;
+	createdAt: string;
+	anchorEntryId?: string;
+}
+
 /** A parked workspace write/edit approval, awaiting a decision. */
 export interface PendingPermission {
 	requestId: string;

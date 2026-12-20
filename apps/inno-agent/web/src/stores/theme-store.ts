@@ -46,18 +46,12 @@ class ThemeStoreImpl extends EventEmitter<ThemeStoreEvents> {
 		this.emit("change", undefined);
 	}
 
-	/** One owner applies the preference to web content and native chrome. */
+	/** Apply and persist the preference for web content. */
 	apply(id: string): void {
 		const next = normalizeThemeId(id);
 		this.preference = next;
 		localStorage.setItem(STORAGE_KEY, next);
 		this.applyResolved(resolveTheme(next));
-		// macOS otherwise keeps its system-dark frame around a light renderer.
-		// Returning to system can change matchMedia only after the native override
-		// is removed; use the IPC result for the initial resolved appearance too.
-		void window.innoDesktop?.setThemePreference?.(next).then((resolved) => {
-			if (this.preference === next && (resolved === "light" || resolved === "dark")) this.applyResolved(resolved);
-		}).catch(() => undefined);
 	}
 
 	refreshSystemTheme(): void {
@@ -90,5 +84,5 @@ systemTheme?.addEventListener("change", () => themeStore.refreshSystemTheme());
 window.addEventListener("storage", (event) => {
 	if (event.key === STORAGE_KEY) themeStore.apply(event.newValue ?? "light");
 });
-// Apply before first React render, including native window appearance.
+// Apply before the first React render.
 themeStore.apply(themeStore.preference);

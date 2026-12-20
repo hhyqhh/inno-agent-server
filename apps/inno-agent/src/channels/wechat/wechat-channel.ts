@@ -32,10 +32,6 @@ export class WeChatChannel implements RealtimeChatChannel {
 				const arr = [...this.processedMessages];
 				this.processedMessages = new Set(arr.slice(-2000));
 			}
-			if (this.contextTokens.size > 5000) {
-				const entries = [...this.contextTokens.entries()].slice(-2000);
-				this.contextTokens = new Map(entries);
-			}
 		}, 60_000);
 		this.cleanupTimer.unref();
 	}
@@ -111,12 +107,7 @@ export class WeChatChannel implements RealtimeChatChannel {
 		if (!text) return null;
 
 		if (msg.context_token) {
-			this.contextTokens.delete(userId);
 			this.contextTokens.set(userId, msg.context_token);
-			if (this.contextTokens.size > 5000) {
-				const oldestKey = this.contextTokens.keys().next().value;
-				if (oldestKey !== undefined) this.contextTokens.delete(oldestKey);
-			}
 		}
 
 		return {

@@ -1,25 +1,22 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { WorkspaceMeta } from "../../api/workspaces.js";
+import { workspacesStore } from "../../stores/workspaces-store.js";
 import { TooltipProvider } from "../ui/index.js";
 import { WorkspaceConfigurationDialog } from "./WorkspaceConfigurationDialog.js";
 
-const mocks = vi.hoisted(() => ({
-	listSkills: vi.fn(), listSkillLibrary: vi.fn(), generateWorkspaceDraft: vi.fn(),
-	importFromLibrary: vi.fn(), createWorkspace: vi.fn(), updateWorkspace: vi.fn(),
-}));
-
 vi.mock("react-i18next", () => ({
-	useTranslation: () => ({ t: (key: string, params?: { name?: string; count?: number }) => params?.name ? `${key} ${params.name}` : params?.count !== undefined ? `${key} ${params.count}` : key }),
+	useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock("../../api/skills.js", () => ({ listSkills: mocks.listSkills, listSkillLibrary: mocks.listSkillLibrary }));
-vi.mock("../../api/workspaces.js", () => ({ generateWorkspaceDraft: mocks.generateWorkspaceDraft }));
-vi.mock("../../stores/skills-store.js", () => ({ skillsStore: { importFromLibrary: mocks.importFromLibrary } }));
-vi.mock("../../stores/workspaces-store.js", () => ({ workspacesStore: { create: mocks.createWorkspace, update: mocks.updateWorkspace } }));
 
-const localSkill = { name: "local-lesson", description: "Lesson", enabled: true, loaded: true };
-const librarySkill = { name: "Exam2Knowledge", description: "Prepare exam lessons", installed: false };
-const localAlternative = { name: "class-exam-review", description: "Review exam questions", installed: true };
-const libraryAlternative = { name: "math-tutor", description: "Explain math", installed: false };
+const existing: WorkspaceMeta = {
+	id: "ws-edit",
+	name: "Math Studio",
+	relPath: "ws-edit",
+	isTemp: false,
+	createdAt: "2026-01-01T00:00:00.000Z",
+	updatedAt: "2026-01-01T00:00:00.000Z",
+};
 
 beforeAll(() => {
 	if (!HTMLDialogElement.prototype.showModal) {
@@ -29,92 +26,71 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-	vi.resetAllMocks();
-	mocks.listSkills.mockResolvedValue([localSkill, { ...localAlternative, enabled: true, loaded: true }]);
-	mocks.listSkillLibrary.mockResolvedValue([librarySkill, libraryAlternative]);
-	mocks.generateWorkspaceDraft.mockResolvedValue({
-		name: "Math", purpose: "Prepare classes", skillNames: [localSkill.name], linkedWorkspaceIds: [], librarySkills: [librarySkill],
-		alternativeSkills: [localAlternative, libraryAlternative],
-	});
-	mocks.createWorkspace.mockResolvedValue({ id: "math" });
-	mocks.updateWorkspace.mockResolvedValue({ id: "ws-edit", name: "Updated Math" });
+	workspacesStore.workspaces = [existing];
 });
 
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	vi.restoreAllMocks();
+});
 
-function generate(theme: "light" | "dark") {
-	render(<TooltipProvider><div data-theme={theme}><WorkspaceConfigurationDialog workspaces={[]} onClose={vi.fn()} onSaved={vi.fn()} /></div></TooltipProvider>);
-	fireEvent.change(screen.getByRole("textbox", { name: "home.description" }), { target: { value: "Math lesson planning" } });
-	fireEvent.click(screen.getByRole("button", { name: "home.generate" }));
-	return screen.findByRole("button", { name: `home.importSkill ${librarySkill.name}` });
+function renderDialog(workspace?: WorkspaceMeta, onSaved = vi.fn()) {
+	render(<TooltipProvider><WorkspaceConfigurationDialog workspace={workspace} workspaces={workspace ? [workspace] : []} onClose={vi.fn()} onSaved={onSaved} /></TooltipProvider>);
+	return onSaved;
 }
 
-describe("workspace skill recommendations", () => {
-	it.each(["light", "dark"] as const)("offers a recommended import in %s and keeps it selected when the catalog finishes loading", async (theme) => {
-		let finishCatalog!: (items: typeof librarySkill[]) => void;
-		mocks.listSkillLibrary.mockReturnValue(new Promise((resolve) => { finishCatalog = resolve; }));
-		mocks.importFromLibrary.mockResolvedValue({ ...localSkill, name: "exam2knowledge" });
+describe("WorkspaceConfigurationDialog", () => {
+	it("creates a durable non-temporary workspace and pins it by default", async () => {
+		const created = { ...existing, id: "ws-new", name: "Lesson Planning", relPath: "ws-new" };
+		const create = vi.spyOn(workspacesStore, "create").mockResolvedValue(created);
+		const onSaved = renderDialog();
 
-		const importButton = await generate(theme);
-		expect(within(importButton.parentElement!).getByText("home.recommended")).toBeTruthy();
-		const alternative = screen.getByRole<HTMLInputElement>("checkbox", { name: "class-exam-review home.alternativeSkill" });
-		expect(alternative.checked).toBe(false);
-		const alternativeImport = screen.getByRole("button", { name: "home.importSkill math-tutor" });
-		expect(within(alternativeImport.parentElement!).getByText("home.alternativeSkill")).toBeTruthy();
-		fireEvent.click(importButton);
-		const checkbox = await screen.findByRole<HTMLInputElement>("checkbox", { name: /^exam2knowledge/ });
-		expect(checkbox.checked).toBe(true);
-		await act(async () => finishCatalog([librarySkill]));
-		expect(screen.queryByRole("button", { name: `home.importSkill ${librarySkill.name}` })).toBeNull();
-		fireEvent.click(alternative);
-
-		fireEvent.click(screen.getByRole("button", { name: "workspace.newWorkspace" }));
-		await waitFor(() => expect(mocks.createWorkspace).toHaveBeenCalledWith(expect.objectContaining({
-			skillNames: [localSkill.name, "exam2knowledge", localAlternative.name],
-		})));
-	});
-
-	it("saves the local recommendation without importing an unselected library skill", async () => {
-		await generate("light");
-		fireEvent.click(screen.getByRole("button", { name: "workspace.newWorkspace" }));
-		await waitFor(() => expect(mocks.createWorkspace).toHaveBeenCalledWith(expect.objectContaining({ skillNames: [localSkill.name] })));
-		expect(mocks.importFromLibrary).not.toHaveBeenCalled();
-	});
-
-	it("defaults pin-to-home to checked and fills description from starter prompts", async () => {
-		const onSaved = vi.fn();
-		render(<TooltipProvider><WorkspaceConfigurationDialog workspaces={[]} onClose={vi.fn()} onSaved={onSaved} /></TooltipProvider>);
-		fireEvent.click(screen.getByRole("button", { name: "home.starterLesson" }));
-		expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "home.description" }).value).toBe("home.starterLesson");
-
-		fireEvent.click(screen.getByRole("radio", { name: "home.manual" }));
-		const pinCheckbox = screen.getByRole<HTMLInputElement>("checkbox", { name: "home.pin" });
-		expect(pinCheckbox.checked).toBe(true);
-
-		fireEvent.change(screen.getByRole("textbox", { name: /home\.name/ }), { target: { value: "Math Prep" } });
-		fireEvent.click(screen.getByRole("button", { name: "workspace.newWorkspace" }));
-		await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ id: "math" }, true));
-	});
-
-	it("supports inline AI skill suggestions in edit mode without a top mode switcher", async () => {
-		const onSaved = vi.fn();
-		const existing = { id: "ws-edit", name: "Math Studio", relPath: "ws-edit", isTemp: false, purpose: "Study", skillNames: [localSkill.name], privateSkillNames: ["lean-setup"], linkedWorkspaceIds: [], createdAt: "", updatedAt: "" };
-		render(<TooltipProvider><WorkspaceConfigurationDialog workspace={existing} workspaces={[existing]} onClose={vi.fn()} onSaved={onSaved} /></TooltipProvider>);
-
-		expect(screen.queryByRole("radiogroup", { name: "home.configurationMode" })).toBeNull();
-		expect(screen.getByText("lean-setup")).toBeTruthy();
-
-		fireEvent.click(screen.getByRole("button", { name: "home.aiRecommendSkills" }));
-		fireEvent.change(screen.getByRole("textbox", { name: "home.description" }), { target: { value: "Exam review" } });
-		fireEvent.click(screen.getByRole("button", { name: "home.aiRecommendAction" }));
-
-		expect(await screen.findByRole("button", { name: `home.importSkill ${librarySkill.name}` })).toBeTruthy();
-		fireEvent.click(screen.getByRole("button", { name: `home.removeSkill ${localSkill.name}` }));
+		fireEvent.change(screen.getByRole("textbox", { name: "home.name" }), { target: { value: "  Lesson Planning  " } });
 		fireEvent.click(screen.getByRole("button", { name: "common.save" }));
-		await waitFor(() => expect(mocks.updateWorkspace).toHaveBeenCalledWith("ws-edit", expect.objectContaining({
-			name: "Math Studio",
-			skillNames: [],
-		})));
-		expect(onSaved).toHaveBeenCalledWith({ id: "ws-edit", name: "Updated Math" }, false);
+
+		await waitFor(() => expect(create).toHaveBeenCalledWith({ name: "Lesson Planning", isTemp: false }));
+		expect(onSaved).toHaveBeenCalledWith(created, true);
+	});
+
+	it("allows creating without pinning to the home page", async () => {
+		const created = { ...existing, id: "ws-new", name: "Unpinned" };
+		vi.spyOn(workspacesStore, "create").mockResolvedValue(created);
+		const onSaved = renderDialog();
+
+		fireEvent.change(screen.getByRole("textbox", { name: "home.name" }), { target: { value: "Unpinned" } });
+		fireEvent.click(screen.getByRole("checkbox", { name: "home.pin" }));
+		fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+
+		await waitFor(() => expect(onSaved).toHaveBeenCalledWith(created, false));
+	});
+
+	it("renames an existing workspace without exposing unsupported metadata", async () => {
+		const renamed = { ...existing, name: "Updated Math" };
+		const rename = vi.spyOn(workspacesStore, "rename").mockImplementation(async () => {
+			workspacesStore.workspaces = [renamed];
+		});
+		const onSaved = renderDialog(existing);
+
+		expect(screen.queryByRole("checkbox", { name: "home.pin" })).toBeNull();
+		fireEvent.change(screen.getByRole("textbox", { name: "home.name" }), { target: { value: "Updated Math" } });
+		fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+
+		await waitFor(() => expect(rename).toHaveBeenCalledWith(existing.id, "Updated Math"));
+		expect(onSaved).toHaveBeenCalledWith(renamed, false);
+	});
+
+	it("rejects an empty name and reports save failures", async () => {
+		const saveButton = screen.queryByRole("button", { name: "common.save" });
+		expect(saveButton).toBeNull();
+		const create = vi.spyOn(workspacesStore, "create").mockRejectedValue(new Error("failed"));
+		const onSaved = renderDialog();
+
+		const button = screen.getByRole<HTMLButtonElement>("button", { name: "common.save" });
+		expect(button.disabled).toBe(true);
+		expect(create).not.toHaveBeenCalled();
+		fireEvent.change(screen.getByRole("textbox", { name: "home.name" }), { target: { value: "Math" } });
+		fireEvent.click(button);
+		expect((await screen.findByRole("alert")).textContent).toBe("home.saveError");
+		expect(onSaved).not.toHaveBeenCalled();
 	});
 });

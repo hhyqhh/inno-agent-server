@@ -10,6 +10,7 @@ import {
 	Button,
 	IconButton,
 	LearnerBodySkeleton,
+	Skeleton,
 	WORKBENCH_PAGE_ACTIONS_CLASS,
 	WORKBENCH_PAGE_CONTAINER_CLASS,
 	WORKBENCH_PAGE_SCROLL_CLASS,

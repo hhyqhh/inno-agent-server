@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { learnerStore } from "../../stores/learner-store.js";
 import { LearnerProfilePanel } from "../LearnerProfilePanel.js";
 import {

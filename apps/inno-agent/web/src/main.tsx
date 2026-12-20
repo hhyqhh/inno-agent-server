@@ -1,13 +1,23 @@
 import "./app.css";
 import "./agent-command-bubbles.css";
 import "./i18n/index.js";
+import "./stores/theme-store.js";
 // Register <markdown-block> explicitly — QuestionDialog depends on it.
 import "@mariozechner/mini-lit/dist/MarkdownBlock.js";
 
-import { Component, lazy, StrictMode, Suspense, type ErrorInfo, type ReactNode } from "react";
+import { Component, lazy, StrictMode, Suspense, useEffect, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { AuthGate } from "./react/AuthGate.js";
+import { TooltipProvider } from "./react/ui/index.js";
 import { recoverFromDynamicImportError } from "./utils/dynamic-import-recovery.js";
+import { webLogger } from "./utils/logger.js";
+
+function StartupReadyNotifier() {
+	useEffect(() => {
+		window.dispatchEvent(new Event("inno-react-startup-ready"));
+	}, []);
+	return null;
+}
 
 interface AppErrorBoundaryState {
 	error: Error | null;
@@ -22,7 +32,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, AppErrorBounda
 
 	componentDidCatch(error: Error, info: ErrorInfo): void {
 		if (recoverFromDynamicImportError(error)) return;
-		console.error("[inno-web] uncaught render error", error, info.componentStack);
+		webLogger.error("uncaught render error", error, info.componentStack);
 	}
 
 	render() {
@@ -57,13 +67,16 @@ if (!rootEl) throw new Error("Missing #root element");
 createRoot(rootEl).render(
 	<StrictMode>
 		<AppErrorBoundary>
-			<AuthGate>
-				<Suspense fallback={<main className="h-full bg-[var(--inno-chat-bg)]" />}>
-					<App />
-				</Suspense>
-			</AuthGate>
+			<StartupReadyNotifier />
+			<TooltipProvider delayDuration={220} skipDelayDuration={0}>
+				<AuthGate>
+					<Suspense fallback={<main className="h-full bg-[var(--inno-chat-bg)]" />}>
+						<App />
+					</Suspense>
+				</AuthGate>
+			</TooltipProvider>
 		</AppErrorBoundary>
 	</StrictMode>,
 );
 
-console.log("[inno-web] React initialized");
+webLogger.info("React initialized");

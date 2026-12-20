@@ -23,7 +23,6 @@ vi.mock("../api/chat.js", () => ({
 	streamChat: mocks.streamChat,
 	abortChat: mocks.abortChat,
 	getChatStatus: mocks.getChatStatus,
-	getChatQueue: vi.fn().mockResolvedValue({ active: [] }),
 	streamSessionEvents: mocks.streamSessionEvents,
 	submitChatQuestion: mocks.submitChatQuestion,
 }));
@@ -382,7 +381,6 @@ describe("ChatStore stream ownership", () => {
 		expect(workspaceStore.loadTree).toHaveBeenCalled();
 		expect(workspaceStore.startStreamingPreview).not.toHaveBeenCalled();
 		expect(workspaceStore.selectFile).not.toHaveBeenCalled();
-		expect(mocks.ensureWindowForPanel).not.toHaveBeenCalled();
 		expect(mocks.appStore.setRightPanelTab).not.toHaveBeenCalled();
 	});
 
@@ -398,7 +396,6 @@ describe("ChatStore stream ownership", () => {
 		await new ChatStoreImpl().send("edit the document");
 		expect(workspaceStore.loadTree).toHaveBeenCalled();
 		expect(workspaceStore.selectFile).not.toHaveBeenCalled();
-		expect(mocks.ensureWindowForPanel).not.toHaveBeenCalled();
 	});
 
 	it.each([false, true])("keeps a pending Office file refresh scoped to its workspace after the turn ends (navigate=%s)", async (navigate) => {
@@ -427,7 +424,6 @@ describe("ChatStore stream ownership", () => {
 		await treeReady;
 		expect(applied).toBe(!navigate);
 		expect(workspaceStore.selectFile).not.toHaveBeenCalled();
-		expect(mocks.ensureWindowForPanel).not.toHaveBeenCalled();
 	});
 
 	it("publishes reopened history and its pending questionnaire together after replay", async () => {

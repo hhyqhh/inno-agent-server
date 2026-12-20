@@ -417,6 +417,14 @@
 	padding-block-end: var(--inno-scroll-bottom-fade-size);
 }
 
+.inno-workspace-tree-pane [role="treeitem"] {
+	min-width: 0 !important;
+}
+
+.inno-workspace-tree-pane [role="tree"] > div {
+	overflow-x: hidden !important;
+}
+
 .inno-sidebar-file-row {
 	display: flex;
 	height: 100%;
@@ -739,35 +747,35 @@
 /* Exclude docked "Ask on the side" (.inno-btw-docked) at the selector boundary
    so it inherits the main chat typography & Tailwind utilities directly with
    zero specificity clashes against .inno-workspace-scope's compact overrides. */
-.inno-workspace-scope .text-xs:not(.inno-btw-docked *) {
+.inno-workspace-scope .text-xs:not(.inno-btw-docked *):not(.inno-workspace-start *) {
 	font-size: var(--inno-font-size-micro);
 	line-height: 1.35;
 }
 
-.inno-workspace-scope .text-sm:not(.inno-btw-docked *) {
+.inno-workspace-scope .text-sm:not(.inno-btw-docked *):not(.inno-workspace-start *) {
 	font-size: var(--inno-font-size-body-xs);
 	line-height: 1.45;
 }
 
-.inno-workspace-scope .text-base:not(.inno-btw-docked *) {
+.inno-workspace-scope .text-base:not(.inno-btw-docked *):not(.inno-workspace-start *) {
 	font-size: var(--inno-font-size-caption);
 	line-height: 1.35;
 }
 
-.inno-workspace-scope .text-lg:not(.inno-btw-docked *) {
+.inno-workspace-scope .text-lg:not(.inno-btw-docked *):not(.inno-workspace-start *) {
 	font-size: calc(var(--inno-ui-font-size) + 1px);
 	line-height: 1.25;
 }
 
-.inno-workspace-scope button:not(.inno-btw-docked *),
-.inno-workspace-scope input:not(.inno-btw-docked *),
-.inno-workspace-scope select:not(.inno-btw-docked *),
-.inno-workspace-scope textarea:not(.inno-btw-docked *) {
+.inno-workspace-scope button:not(.inno-btw-docked *):not(.inno-workspace-start *),
+.inno-workspace-scope input:not(.inno-btw-docked *):not(.inno-workspace-start *),
+.inno-workspace-scope select:not(.inno-btw-docked *):not(.inno-workspace-start *),
+.inno-workspace-scope textarea:not(.inno-btw-docked *):not(.inno-workspace-start *) {
 	font-size: var(--inno-font-size-body-xs);
 	line-height: 1.35;
 }
 
-.inno-workspace-scope button:not(.inno-btw-docked *) {
+.inno-workspace-scope button:not(.inno-btw-docked *):not(.inno-workspace-start *) {
 	white-space: nowrap;
 }
 
@@ -775,9 +783,15 @@
 	white-space: normal;
 }
 
-.inno-workspace-scope .inno-btw-docked {
+.inno-workspace-scope .inno-btw-docked,
+.inno-workspace-scope .inno-workspace-start {
 	font-size: var(--inno-font-size-body-sm);
 	line-height: var(--inno-line-height-body-sm);
+}
+
+.inno-workspace-start button.inno-workspace-start-title {
+	font-size: var(--inno-font-size-body-lg);
+	line-height: 1.3;
 }
 
 
@@ -1071,10 +1085,167 @@
    actions instead of pushing buttons out of the pane. Accessible names live
    on the buttons, so hiding the text labels keeps them usable. */
 .inno-workspace-preview-pane { container-type: inline-size; }
-@container (max-width: 560px) {
+@container (max-width: 420px) {
 	.inno-workspace-filebar .inno-filebar-action-label { display: none; }
 }
 @container (max-width: 380px) {
 	.inno-workspace-filebar .inno-word-save-state { display: none; }
 }
 
+.inno-filebar-edit-pill.inno-ui-button {
+	padding-inline: 12px;
+	background: var(--inno-text);
+	color: var(--inno-surface);
+	border-color: transparent;
+}
+.inno-filebar-edit-pill.inno-ui-button:hover:not(:disabled) {
+	background: var(--inno-text);
+	opacity: 0.88;
+}
+
+.inno-workspace-tabs {
+	gap: 4px;
+}
+.inno-workspace-vertical-trigger.is-open {
+	background: var(--inno-accent-soft);
+	color: var(--inno-accent);
+}
+.inno-workspace-tabs-strip.has-fade-left {
+	mask-image: linear-gradient(to right, transparent 0, black 22px, black 100%);
+	-webkit-mask-image: linear-gradient(to right, transparent 0, black 22px, black 100%);
+}
+.inno-workspace-tabs-strip.has-fade-right {
+	mask-image: linear-gradient(to right, black 0, black calc(100% - 22px), transparent 100%);
+	-webkit-mask-image: linear-gradient(to right, black 0, black calc(100% - 22px), transparent 100%);
+}
+.inno-workspace-tabs-strip.has-fade-left.has-fade-right {
+	mask-image: linear-gradient(to right, transparent 0, black 22px, black calc(100% - 22px), transparent 100%);
+	-webkit-mask-image: linear-gradient(to right, transparent 0, black 22px, black calc(100% - 22px), transparent 100%);
+}
+.inno-workspace-vertical-popover {
+	position: fixed;
+	z-index: 60;
+	display: flex;
+	width: 272px;
+	max-height: min(460px, 70vh);
+	flex-direction: column;
+	overflow: hidden;
+	border-radius: 12px;
+	border: 1px solid var(--inno-border);
+	background: var(--inno-background);
+	box-shadow: var(--inno-shadow-panel);
+	transform-origin: top left;
+}
+.inno-workspace-vertical-search {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	border-bottom: 1px solid var(--inno-border);
+	padding: 9px 12px;
+}
+.inno-workspace-vertical-search-input {
+	min-width: 0;
+	flex: 1 1 auto;
+	border: 0;
+	background: transparent;
+	font-size: var(--inno-font-size-caption);
+	font-weight: 400;
+	color: var(--inno-text);
+	outline: none;
+}
+.inno-workspace-vertical-search-input::placeholder { color: var(--inno-text-subtle); }
+.inno-workspace-vertical-count {
+	display: inline-flex;
+	height: 18px;
+	min-width: 18px;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	border-radius: 5px;
+	border: 1px solid var(--inno-border);
+	background: var(--inno-surface-raised);
+	padding: 0 5px;
+	font-size: var(--inno-font-size-micro);
+	font-weight: 500;
+	line-height: 1;
+	font-variant-numeric: tabular-nums;
+	color: var(--inno-text-subtle);
+}
+.inno-workspace-vertical-list {
+	flex: 1 1 auto;
+	overflow-y: auto;
+	scrollbar-gutter: stable;
+	padding: 6px;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.inno-workspace-vertical-group { display: flex; flex-direction: column; gap: 1px; }
+.inno-workspace-vertical-group-label {
+	padding: 2px 10px 4px;
+	font-size: var(--inno-font-size-micro);
+	font-weight: 500;
+	letter-spacing: 0.02em;
+	color: var(--inno-text-subtle);
+}
+.inno-workspace-vertical-item {
+	position: relative;
+	display: flex;
+	height: 32px;
+	align-items: center;
+	gap: 8px;
+	border-radius: 7px;
+	padding: 0 8px 0 10px;
+	font-size: var(--inno-font-size-caption);
+	font-weight: 400;
+	color: var(--inno-text-muted);
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+.inno-workspace-vertical-item:hover { background: var(--inno-surface-muted); color: var(--inno-text); }
+.inno-workspace-vertical-item.is-active {
+	background: color-mix(in srgb, var(--inno-text) 7%, transparent);
+	color: var(--inno-text);
+	font-weight: 500;
+}
+.inno-workspace-vertical-close {
+	display: inline-flex;
+	height: 20px;
+	width: 20px;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	border-radius: 5px;
+	color: var(--inno-text-subtle);
+	opacity: 0;
+	transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+.inno-workspace-vertical-item:hover .inno-workspace-vertical-close,
+.inno-workspace-vertical-item.is-active .inno-workspace-vertical-close,
+.inno-workspace-vertical-item:focus-within .inno-workspace-vertical-close { opacity: 1; }
+.inno-workspace-vertical-close:hover { background: var(--inno-border); color: var(--inno-text); }
+.inno-workspace-vertical-footer {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 2px;
+	border-top: 1px solid var(--inno-border);
+	padding: 6px;
+}
+.inno-workspace-vertical-action {
+	display: flex;
+	height: 30px;
+	width: 100%;
+	align-items: center;
+	justify-content: flex-start;
+	gap: 8px;
+	border-radius: 7px;
+	padding: 0 10px;
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: 500;
+	white-space: nowrap;
+	color: var(--inno-text-muted);
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+.inno-workspace-vertical-action:hover { background: var(--inno-surface-muted); color: var(--inno-text); }

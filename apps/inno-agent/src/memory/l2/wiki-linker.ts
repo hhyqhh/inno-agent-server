@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { basename, extname } from "node:path";
 import { wikiPathJoin } from "./wiki-paths.js";
 
-import { completeWikiLlm as complete } from "./wiki-llm-compat.js";
+import { complete } from "@earendil-works/pi-ai/compat";
 import type { Model } from "@earendil-works/pi-ai";
 import type { ModelAuthProvider } from "./model-auth.js";
 

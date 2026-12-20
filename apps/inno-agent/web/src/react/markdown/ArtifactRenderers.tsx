@@ -16,7 +16,6 @@ import {
 	ZoomIn,
 	ZoomOut,
 } from "lucide-react";
-import plantumlEncoder from "plantuml-encoder";
 import {
 	Fragment,
 	type CSSProperties,
@@ -34,6 +33,12 @@ import { useTranslation } from "react-i18next";
 import { StreamdownContext, type CustomRendererProps } from "streamdown";
 import { SegmentedControl } from "../ui/index.js";
 import {
+	injectRestrictedHead,
+	INTERACTIVE_PREVIEW_CSP,
+	RESTRICTED_PREVIEW_CSP,
+	sanitizeSvgMarkup,
+} from "../../utils/sanitize-markup.js";
+import {
 	downloadBlob,
 	MarkdownFullscreenDialog,
 	MarkdownToolbar,
@@ -49,101 +54,8 @@ import {
 
 type ArtifactViewMode = "preview" | "source" | "split";
 
-const RESTRICTED_PREVIEW_CSP = [
-	"default-src 'none'",
-	"img-src data: blob:",
-	"media-src data: blob:",
-	"style-src 'unsafe-inline'",
-	"font-src data:",
-	"form-action 'none'",
-	"base-uri 'none'",
-].join("; ");
-const INTERACTIVE_PREVIEW_CSP = [
-	RESTRICTED_PREVIEW_CSP,
-	"script-src 'unsafe-inline'",
-	"connect-src 'none'",
-	"frame-src 'none'",
-	"worker-src 'none'",
-].join("; ");
-
 function htmlRequiresInteraction(html: string): boolean {
 	return /<(?:script|iframe|object|embed)\b|\son[a-z]+\s*=|javascript\s*:/i.test(html);
-}
-
-function stripMetaRefresh(html: string): string {
-	return html.replace(/<meta\b(?=[^>]*\bhttp-equiv\s*=\s*["']?refresh\b)[^>]*>/gi, "");
-}
-
-const SVG_ALLOWED_ELEMENTS = new Set([
-	"svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon",
-	"text", "tspan", "title", "desc", "defs", "symbol", "use", "image", "marker",
-	"lineargradient", "radialgradient", "stop", "clippath", "mask", "pattern", "style",
-	"filter", "fegaussianblur", "feoffset", "femerge", "femergenode", "fecolormatrix",
-]);
-const SVG_ALLOWED_ATTRIBUTES = new Set([
-	"xmlns", "viewbox", "preserveaspectratio", "width", "height", "x", "y", "x1", "x2", "y1", "y2",
-	"cx", "cy", "r", "rx", "ry", "d", "dx", "dy", "points", "pathlength", "transform",
-	"fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
-	"stroke-linejoin", "stroke-dasharray", "stroke-dashoffset", "opacity", "color", "offset",
-	"stop-color", "stop-opacity", "font-family", "font-size", "font-style", "font-weight", "text-anchor",
-	"dominant-baseline", "alignment-baseline", "baseline-shift", "letter-spacing", "word-spacing",
-	"clip-path", "clip-rule", "mask", "filter", "marker-start", "marker-mid", "marker-end",
-	"id", "class", "style", "href", "xlink:href", "role", "aria-label", "aria-hidden",
-]);
-
-function sanitizeSvgMarkup(source: string): string | null {
-	if (typeof DOMParser === "undefined" || typeof XMLSerializer === "undefined") return null;
-	const documentNode = new DOMParser().parseFromString(source, "image/svg+xml");
-	const root = documentNode.documentElement;
-	if (root.localName.toLowerCase() !== "svg" || documentNode.querySelector("parsererror")) {
-		return null;
-	}
-
-	for (const element of Array.from(root.querySelectorAll("*"))) {
-		const tag = element.localName.toLowerCase();
-		if (!SVG_ALLOWED_ELEMENTS.has(tag)) {
-			element.remove();
-			continue;
-		}
-		if (tag === "style") {
-			const css = element.textContent ?? "";
-			if (/@import|expression\s*\(|javascript\s*:|url\s*\(\s*(?!['"]?#)/i.test(css)) element.remove();
-			continue;
-		}
-		for (const attribute of Array.from(element.attributes)) {
-			const name = attribute.name.toLowerCase();
-			const value = attribute.value.trim();
-			if (!SVG_ALLOWED_ATTRIBUTES.has(name) || name.startsWith("on")) {
-				element.removeAttribute(attribute.name);
-				continue;
-			}
-			if ((name === "href" || name === "xlink:href") && !/^#[-\w:.]+$/.test(value) && !/^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(value)) {
-				element.removeAttribute(attribute.name);
-				continue;
-			}
-			if (/^(?:fill|stroke|filter|clip-path|mask|marker-start|marker-mid|marker-end)$/.test(name) && /url\s*\(/i.test(value) && !/^url\(\s*['"]?#[-\w:.]+['"]?\s*\)$/i.test(value)) {
-				element.removeAttribute(attribute.name);
-				continue;
-			}
-			if (name === "style" && /@import|expression\s*\(|javascript\s*:|url\s*\(\s*(?!['"]?#)/i.test(value)) element.removeAttribute(attribute.name);
-		}
-	}
-	for (const attribute of Array.from(root.attributes)) {
-		if (!SVG_ALLOWED_ATTRIBUTES.has(attribute.name.toLowerCase()) || attribute.name.toLowerCase().startsWith("on")) root.removeAttribute(attribute.name);
-	}
-	return new XMLSerializer().serializeToString(root);
-}
-
-function injectRestrictedHead(html: string, csp = RESTRICTED_PREVIEW_CSP): string {
-	const safeHtml = stripMetaRefresh(html);
-	const meta = `<meta http-equiv="Content-Security-Policy" content="${csp}">`;
-	if (/<head(?:\s[^>]*)?>/i.test(safeHtml)) {
-		return safeHtml.replace(/<head(?:\s[^>]*)?>/i, (head) => `${head}${meta}`);
-	}
-	if (/<html(?:\s[^>]*)?>/i.test(safeHtml)) {
-		return safeHtml.replace(/<html(?:\s[^>]*)?>/i, (htmlTag) => `${htmlTag}<head>${meta}</head>`);
-	}
-	return `<head>${meta}</head>${safeHtml}`;
 }
 
 function safeFilename(value: string): string {
@@ -447,7 +359,7 @@ function ArtifactShell({ code, language, isIncomplete, title, extension, mimeTyp
 	);
 }
 
-const SVG_PREVIEW_STYLE = "<style>html,body{height:100%;margin:0}body{display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}svg{display:block;width:100% !important;height:auto !important;max-width:100% !important;max-height:100% !important}</style>";
+export const SVG_PREVIEW_STYLE = "<style>html,body{height:100%;margin:0}body{display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}svg{display:block;width:100% !important;height:auto !important;max-width:100% !important;max-height:100% !important}</style>";
 
 const MIN_SVG_ZOOM = 0.25;
 const MAX_SVG_ZOOM = 4;
@@ -532,7 +444,7 @@ function getSvgPreviewDimensions(svg: string): SvgPreviewDimensions | null {
 	return null;
 }
 
-function RestrictedHtmlFrame({ html, title, className = "", allowScripts = false, style }: { html: string; title: string; className?: string; allowScripts?: boolean; style?: CSSProperties }) {
+export function RestrictedHtmlFrame({ html, title, className = "", allowScripts = false, style }: { html: string; title: string; className?: string; allowScripts?: boolean; style?: CSSProperties }) {
 	const srcDoc = useMemo(() => injectRestrictedHead(html, allowScripts ? INTERACTIVE_PREVIEW_CSP : RESTRICTED_PREVIEW_CSP), [allowScripts, html]);
 	return (
 		<iframe
@@ -758,7 +670,12 @@ export function PlantUmlArtifactRenderer(props: CustomRendererProps) {
 	const { zoom, pan, onPanChange, renderToolbarAction } = useSvgArtifactControls(props.code, props.isIncomplete);
 	const title = t("markdown.plantumlChart", "PlantUML 图表（公共服务渲染）");
 	const invalidMessage = t("markdown.invalidSvg", "SVG 格式有误");
+	// Require explicit user opt-in before transmitting diagram source to the
+	// public plantuml.com server so private/prompt-injected content is never
+	// exfiltrated automatically on render.
+	const [approvedSource, setApprovedSource] = useState<string | null>(null);
 	const renderer = useCallback(async (source: string, signal: AbortSignal) => {
+		const { default: plantumlEncoder } = await import("plantuml-encoder");
 		const response = await fetch(`${PLANTUML_SERVER}/${plantumlEncoder.encode(source)}`, { signal });
 		if (!response.ok) {
 			throw new Error(response.status === 400
@@ -772,7 +689,26 @@ export function PlantUmlArtifactRenderer(props: CustomRendererProps) {
 			{...props}
 			title={title}
 			extension="puml"
-			renderPreview={(source, isFullscreen) => <AsyncSvgPreview source={source} title={title} isIncomplete={props.isIncomplete} invalidMessage={invalidMessage} zoom={zoom} pan={pan} onPanChange={onPanChange} isFullscreen={isFullscreen} render={renderer} />}
+			renderPreview={(source, isFullscreen) => {
+				if (approvedSource !== source) {
+					return (
+						<div className="inno-markdown-preview-status flex flex-col items-center gap-2 py-6 text-center" role="status">
+							<p className="text-xs text-[var(--inno-text-muted)]">
+								{t("markdown.plantumlConsentHint", "PlantUML 预览需要将图表源码发送至公共服务 plantuml.com 渲染。")}
+							</p>
+							<button
+								type="button"
+								className="inline-flex items-center gap-1.5 rounded-md border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 py-1.5 text-xs font-medium text-[var(--inno-text)] hover:bg-[var(--inno-surface-hover)]"
+								onClick={() => setApprovedSource(source)}
+							>
+								<Play size={13} />
+								{t("markdown.plantumlRenderAction", "发送并渲染 PlantUML")}
+							</button>
+						</div>
+					);
+				}
+				return <AsyncSvgPreview source={source} title={title} isIncomplete={props.isIncomplete} invalidMessage={invalidMessage} zoom={zoom} pan={pan} onPanChange={onPanChange} isFullscreen={isFullscreen} render={renderer} />;
+			}}
 			renderToolbarAction={renderToolbarAction}
 		/>
 	);
@@ -789,21 +725,75 @@ interface ParsedEChartsOption {
 	error: string;
 }
 
-const UNSAFE_ECHARTS_URL_RE = /\b(?:https?:|javascript:|data:text\/html)|^\/\//i;
+const UNSAFE_ECHARTS_URL_RE = /\b(?:https?:|javascript:|data:text\/html|data:image\/svg\+xml|blob:|file:)|^\/\/|^\/api\//i;
+const ECHARTS_MAX_DEPTH = 32;
 
 /**
  * Walks a parsed ECharts option and rejects any string that smuggles in an
- * external or script URL. Runs on the decoded values (not the raw JSON text)
- * so `\/` and ` ` escapes cannot bypass the check.
+ * external, script, or API URL. Runs on the decoded values (not raw JSON text)
+ * so escapes cannot bypass the check, and fails closed when nesting exceeds
+ * `ECHARTS_MAX_DEPTH`.
  */
 function containsUnsafeUrl(value: unknown, depth = 0): boolean {
-	if (depth > 32) return false;
-	if (typeof value === "string") return UNSAFE_ECHARTS_URL_RE.test(value);
+	if (depth > ECHARTS_MAX_DEPTH) return true;
+	if (typeof value === "string") return UNSAFE_ECHARTS_URL_RE.test(value.trim());
 	if (Array.isArray(value)) return value.some((item) => containsUnsafeUrl(item, depth + 1));
 	if (value && typeof value === "object") {
 		return Object.values(value as Record<string, unknown>).some((item) => containsUnsafeUrl(item, depth + 1));
 	}
 	return false;
+}
+
+function sanitizeEChartsTooltipObject(tooltip: Record<string, unknown>): Record<string, unknown> {
+	const next: Record<string, unknown> = { ...tooltip };
+	// Force Canvas/SVG richText tooltip rendering so ECharts never writes
+	// untrusted tooltip markup into `el.innerHTML` in the main app origin.
+	next.renderMode = "richText";
+	delete next.extraCssText;
+	if (typeof next.formatter === "string" && /[<>]/.test(next.formatter)) {
+		// Strip HTML tags from string formatters while preserving ECharts
+		// template placeholders like `{a}`, `{b}`, `{c}`, `{d}`.
+		next.formatter = next.formatter.replace(/<[^>]*>/g, "");
+	}
+	return next;
+}
+
+function sanitizeEChartsNode(value: unknown, depth = 0): unknown {
+	if (depth > ECHARTS_MAX_DEPTH || value === null || typeof value !== "object") return value;
+	if (Array.isArray(value)) return value.map((item) => sanitizeEChartsNode(item, depth + 1));
+	const record = value as Record<string, unknown>;
+	const out: Record<string, unknown> = {};
+	for (const [key, entry] of Object.entries(record)) {
+		if (key === "extraCssText") continue;
+		if (key === "tooltip" && entry && typeof entry === "object") {
+			if (Array.isArray(entry)) {
+				out[key] = entry.map((item) => (
+					item && typeof item === "object" && !Array.isArray(item)
+						? sanitizeEChartsTooltipObject(sanitizeEChartsNode(item, depth + 1) as Record<string, unknown>)
+						: sanitizeEChartsNode(item, depth + 1)
+				));
+			} else {
+				out[key] = sanitizeEChartsTooltipObject(sanitizeEChartsNode(entry, depth + 1) as Record<string, unknown>);
+			}
+			continue;
+		}
+		out[key] = sanitizeEChartsNode(entry, depth + 1);
+	}
+	return out;
+}
+
+function sanitizeEChartsOption(option: Record<string, unknown>): Record<string, unknown> {
+	const sanitized = sanitizeEChartsNode(option) as Record<string, unknown>;
+	// Ensure root tooltip never defaults to ECharts' `renderMode: "auto"` (-> "html").
+	if (!("tooltip" in sanitized)) {
+		sanitized.tooltip = { renderMode: "richText" };
+	} else if (sanitized.tooltip && typeof sanitized.tooltip === "object" && !Array.isArray(sanitized.tooltip)) {
+		sanitized.tooltip = sanitizeEChartsTooltipObject(sanitized.tooltip as Record<string, unknown>);
+	}
+	if (sanitized.baseOption && typeof sanitized.baseOption === "object" && !Array.isArray(sanitized.baseOption)) {
+		sanitized.baseOption = sanitizeEChartsOption(sanitized.baseOption as Record<string, unknown>);
+	}
+	return sanitized;
 }
 
 function parseEChartsOption(source: string, t: ReturnType<typeof useTranslation>["t"]): ParsedEChartsOption {
@@ -816,7 +806,7 @@ function parseEChartsOption(source: string, t: ReturnType<typeof useTranslation>
 		if (containsUnsafeUrl(option)) {
 			throw new Error(t("markdown.unsafeEchartsConfig", "图表配置包含不安全的外部资源地址。"));
 		}
-		return { option, error: "" };
+		return { option: sanitizeEChartsOption(option as Record<string, unknown>), error: "" };
 	} catch (reason) {
 		return {
 			option: null,
@@ -841,12 +831,40 @@ function EChartsPreview({ source, isIncomplete }: { source: string; isIncomplete
 		}
 
 		let cancelled = false;
+		let rafId = 0;
+		let deferTimer = 0;
 		setRuntimeError("");
+		const runResize = () => {
+			rafId = 0;
+			deferTimer = 0;
+			if (!cancelled) chartRef.current?.resize();
+		};
 		// The observer must live in this effect, not a mount-only one: when the
 		// component mounts on an incomplete streaming fence, hostRef is still
 		// null and an empty-deps effect would never attach once the host div
-		// appears on completion.
-		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => chartRef.current?.resize());
+		// appears on completion. Coalesce resize via rAF and defer while a
+		// column splitter is being dragged to avoid 60fps SVG chart redraws.
+		const observer = typeof ResizeObserver === "undefined"
+			? null
+			: new ResizeObserver(() => {
+				const dragging = typeof document !== "undefined"
+					&& (document.body.classList.contains("workspace-resizing")
+						|| document.body.classList.contains("inno-ui-resizing-columns"));
+				if (dragging) {
+					if (rafId !== 0) {
+						window.cancelAnimationFrame(rafId);
+						rafId = 0;
+					}
+					if (deferTimer !== 0) window.clearTimeout(deferTimer);
+					deferTimer = window.setTimeout(runResize, 150);
+					return;
+				}
+				if (deferTimer !== 0) {
+					window.clearTimeout(deferTimer);
+					deferTimer = 0;
+				}
+				if (rafId === 0) rafId = window.requestAnimationFrame(runResize);
+			});
 		observer?.observe(host);
 		void import("echarts").then((echarts) => {
 			if (cancelled || !hostRef.current) return;
@@ -858,6 +876,8 @@ function EChartsPreview({ source, isIncomplete }: { source: string; isIncomplete
 		});
 		return () => {
 			cancelled = true;
+			if (rafId !== 0) window.cancelAnimationFrame(rafId);
+			if (deferTimer !== 0) window.clearTimeout(deferTimer);
 			observer?.disconnect();
 		};
 	}, [isIncomplete, parsed]);

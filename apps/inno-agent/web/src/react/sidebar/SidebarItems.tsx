@@ -6,7 +6,6 @@ import {
 	ArchiveRestore,
 	ChevronDown,
 	ChevronUp,
-	Clapperboard,
 	Download,
 	FolderClosed,
 	FolderOpen,
@@ -59,8 +58,10 @@ export interface DesktopSidebarPreviewProps {
 	isImmediateDismiss: boolean;
 	isCollapsing: boolean;
 	isCollapseSettled: boolean;
+	isExpanding?: boolean;
 	visible: boolean;
 	onCollapseTransitionEnd: (part: "panel" | "chatTrack") => void;
+	onExpandAnimationEnd?: () => void;
 	onPointerEnter: () => void;
 	onPointerLeave: () => void;
 	onFocusLeave: () => void;
@@ -76,8 +77,10 @@ export function DesktopSidebarPreview({
 	isImmediateDismiss,
 	isCollapsing,
 	isCollapseSettled,
+	isExpanding = false,
 	visible,
 	onCollapseTransitionEnd,
+	onExpandAnimationEnd,
 	onPointerEnter,
 	onPointerLeave,
 	onFocusLeave,
@@ -88,10 +91,15 @@ export function DesktopSidebarPreview({
 		<section
 			ref={panelRef}
 			id={id}
-			className={`inno-desktop-sidebar-panel${visible ? " is-visible" : ""}${isPreview ? " is-preview" : " is-pinned"}${isImmediateDismiss ? " is-immediate-dismiss" : ""}${isCollapsing ? " is-collapsing" : ""}${isCollapseSettled ? " is-collapse-settled" : ""}`}
+			className={`inno-desktop-sidebar-panel${visible ? " is-visible" : ""}${isPreview ? " is-preview" : " is-pinned"}${isImmediateDismiss ? " is-immediate-dismiss" : ""}${isCollapsing ? " is-collapsing" : ""}${isCollapseSettled ? " is-collapse-settled" : ""}${isExpanding ? " is-expanding" : ""}`}
 			aria-label={label}
 			aria-hidden={!visible}
 			inert={!visible}
+			onAnimationEnd={(event) => {
+				if (event.target !== event.currentTarget) return;
+				if (event.animationName === "inno-sidebar-expand-reveal") onExpandAnimationEnd?.();
+				if (event.animationName === "inno-sidebar-collapse-exit") onCollapseTransitionEnd("panel");
+			}}
 			onTransitionEnd={(event) => {
 				if (event.target === event.currentTarget && event.propertyName === "clip-path") onCollapseTransitionEnd("panel");
 			}}
@@ -114,6 +122,8 @@ type TitleMarqueeState = ReturnType<typeof useTitleMarquee<HTMLDivElement>>;
 
 function SessionTitleRow({
 	session,
+	active,
+	hovered,
 	titleState,
 	editing,
 	editingName,
@@ -122,6 +132,8 @@ function SessionTitleRow({
 	onEditCancel,
 }: {
 	session: SessionMeta;
+	active: boolean;
+	hovered: boolean;
 	titleState: TitleMarqueeState;
 	editing: boolean;
 	editingName: string;
@@ -133,20 +145,20 @@ function SessionTitleRow({
 	const {
 		titleViewportRef,
 		titleMeasureRef,
-		titleOverflowing,
 		marqueeActive,
 		marqueeShift,
 		titleMarqueeDuration,
 	} = titleState;
 	const relativeTime = formatTime(session.updatedAt, t);
 	const fullTime = formatFullTime(session.updatedAt, i18n.language);
+	const titleWeightClass = active ? "font-medium" : "font-normal";
 
 	return (
-		<div className="flex min-w-0 items-center gap-1.5">
+		<div className="flex min-w-0 items-center gap-2.5">
 			{editing ? (
 				<Input
 					size="sm"
-					className="inno-sidebar-title min-w-0 flex-1 rounded border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1.5 py-0.5 outline-none"
+					className={`inno-sidebar-title min-w-0 flex-1 rounded border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1.5 py-0.5 ${titleWeightClass} outline-none`}
 					value={editingName}
 					autoFocus
 					onClick={(event) => event.stopPropagation()}
@@ -159,22 +171,21 @@ function SessionTitleRow({
 					}}
 				/>
 			) : (
-				<div ref={titleViewportRef} className="relative min-w-0 flex-1 overflow-hidden">
+				<div
+					ref={titleViewportRef}
+					className={`relative min-w-0 flex-1 overflow-hidden${marqueeActive ? " inno-sidebar-title-fade--marquee" : ""}`}
+				>
 					<span
-						className={`inno-sidebar-title ${marqueeActive ? "inno-sidebar-title-marquee" : "block overflow-hidden whitespace-nowrap"}${titleOverflowing ? " inno-sidebar-title-fade" : ""} font-medium text-[var(--inno-text)]`}
+						className={`inno-sidebar-title ${marqueeActive ? "inno-sidebar-title-marquee" : "block truncate"} ${titleWeightClass} text-[var(--inno-text)]`}
 						style={marqueeActive ? ({
 							"--inno-title-shift": `-${marqueeShift}px`,
 							"--inno-title-duration": `${titleMarqueeDuration}s`,
 						} as CSSProperties) : undefined}
 					>
 						{session.name}
-						{titleOverflowing ? <span aria-hidden="true" className="inno-sidebar-title-marquee-tail" /> : null}
+						{marqueeActive ? <span aria-hidden="true" className="inno-sidebar-title-marquee-tail" /> : null}
 					</span>
-					<span ref={titleMeasureRef} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 -z-10 w-max whitespace-nowrap">
-						{session.name}
-					</span>
-					{/* Measure overflow only while hovered so idle session rows avoid
-					    permanent ResizeObserver registrations and mask-image RenderSurfaces. */}
+					{/* Measure overflow only while hovered so idle rows avoid permanent observers and mask surfaces. */}
 					{hovered ? (
 						<span ref={titleMeasureRef} aria-hidden="true" className={`inno-sidebar-title pointer-events-none invisible absolute left-0 top-0 -z-10 w-max whitespace-nowrap ${titleWeightClass}`}>
 							{session.name}
@@ -205,6 +216,7 @@ export function GroupHeader({
 	onConfigure,
 	onDelete,
 	reorderMode,
+	isDraggingPinned = false,
 	dragHandleRef,
 	canMoveUp,
 	canMoveDown,
@@ -226,6 +238,7 @@ export function GroupHeader({
 	onConfigure: () => void;
 	onDelete: () => void;
 	reorderMode: boolean;
+	isDraggingPinned?: boolean;
 	dragHandleRef?: (element: Element | null) => void;
 	canMoveUp: boolean;
 	canMoveDown: boolean;
@@ -258,10 +271,11 @@ export function GroupHeader({
 			: []),
 	];
 	const compactGroup = group.section === "projects" || group.section === "channels" || group.section === "archived";
+	const actionsFlow = hovered || reorderMode || isDraggingPinned;
 	const actionLayout = compactGroup
-		? `inno-sidebar-workspace-actions--compact${hovered || reorderMode ? " inno-sidebar-workspace-actions--compact-flow" : ""}`
+		? `inno-sidebar-workspace-actions--compact${actionsFlow ? " inno-sidebar-workspace-actions--compact-flow" : ""}`
 		: "absolute top-1/2 -translate-y-1/2";
-	const actionVisibility = reorderMode
+	const actionVisibility = reorderMode || isDraggingPinned
 		? "pointer-events-auto opacity-100"
 		: group.section === "projects"
 			? "pointer-events-none opacity-0 group-hover/wsh:pointer-events-auto group-hover/wsh:opacity-100 group-focus-visible/wsh:pointer-events-auto group-focus-visible/wsh:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
@@ -280,11 +294,11 @@ export function GroupHeader({
 			onBlurCapture={(event) => {
 				if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHovered(false);
 			}}
-			className={`inno-sidebar-workspace-header group/wsh relative flex w-full items-center gap-1 rounded-lg pl-1.5 pr-2 ${compactGroup ? "inno-sidebar-workspace-header--compact" : "py-2"} transition-opacity`}
+			className={`inno-sidebar-workspace-header group/wsh relative flex w-full items-center gap-1 rounded-lg pl-1.5 pr-1 ${compactGroup ? "inno-sidebar-workspace-header--compact" : "py-2"} transition-opacity`}
 		>
 			<button
 				data-panel-drag-activator={dragHandleRef ? true : undefined}
-				className={`inno-sidebar-workspace-button flex min-w-0 flex-1 items-center gap-1.5 text-[length:var(--inno-font-size-body-xs)] font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)] ${dragHandleRef ? "cursor-grab active:cursor-grabbing" : ""}`}
+				className={`inno-sidebar-workspace-button flex min-w-0 flex-1 items-center gap-2 text-[length:var(--inno-sidebar-workspace-font-size)] font-medium text-[var(--inno-text-muted)] transition-colors hover:text-[var(--inno-text)] ${dragHandleRef ? "cursor-grab active:cursor-grabbing" : ""}`}
 				aria-label={t(collapsed ? "sidebar.expand" : "sidebar.collapse")}
 				aria-expanded={!collapsed}
 				onClick={() => {
@@ -294,12 +308,15 @@ export function GroupHeader({
 			>
 				{collapsed
 					? <FolderClosed size={14} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
-					: <FolderOpen size={14} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />}
-				<div ref={titleState.titleViewportRef} className="inno-sidebar-workspace-title-viewport relative flex min-w-0 flex-1 items-center overflow-hidden">
+					: <FolderOpen size={14} className="shrink-0 text-[var(--inno-text-muted)]" aria-hidden="true" />}
+				<div
+					ref={titleState.titleViewportRef}
+					className={`inno-sidebar-workspace-title-viewport relative flex min-w-0 flex-1 items-center overflow-hidden${!editing && titleState.titleOverflowing ? " inno-sidebar-title-fade" : ""}`}
+				>
 					{editing ? (
 						<Input
 							size="sm"
-							className="inno-sidebar-title min-w-0 flex-1 rounded border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1 py-0.5 text-[11px] normal-case text-[var(--inno-text)] outline-none"
+							className="inno-sidebar-workspace-title min-w-0 flex-1 rounded border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1 py-0.5 text-[length:var(--inno-font-size-micro)] normal-case text-[var(--inno-text)] outline-none"
 							value={editingName}
 							autoFocus
 							onClick={(e) => { e.stopPropagation(); }}
@@ -313,19 +330,19 @@ export function GroupHeader({
 						/>
 					) : (
 						<span
-							className={`inno-sidebar-title block min-w-0 overflow-hidden whitespace-nowrap text-ellipsis${hovered && titleState.titleOverflowing ? " inno-sidebar-title-fade" : ""}${group.section === "projects" && collapsed ? " inno-sidebar-workspace-title--collapsed" : ""} font-medium text-[var(--inno-text-subtle)]`}
+							className={`inno-sidebar-workspace-title block min-w-0 overflow-hidden whitespace-nowrap font-medium ${group.section === "projects" && collapsed ? "inno-sidebar-workspace-title--collapsed" : "text-[var(--inno-text-muted)]"}`}
 						>
 							{group.name}
 						</span>
 					)}
-					<span ref={titleState.titleMeasureRef} aria-hidden="true" className="inno-sidebar-title pointer-events-none invisible absolute left-0 top-0 -z-10 w-max whitespace-nowrap font-medium">
+					<span ref={titleState.titleMeasureRef} aria-hidden="true" className="inno-sidebar-workspace-title pointer-events-none invisible absolute left-0 top-0 -z-10 w-max whitespace-nowrap font-medium">
 						{group.name}
 					</span>
 				</div>
 			</button>
-			{/* Keep PanelDragHandle inside trailing so absolute hover actions (`right: calc(100% + 4px)`) sit cleanly to its left instead of overlapping it. */}
+			{/* Keep the drag handle inside actions so it only appears on hover/drag at the right edge. */}
 			<div className="inno-sidebar-workspace-trailing relative flex shrink-0 items-center">
-				<div className={`inno-sidebar-workspace-actions ${actionLayout} z-10 flex shrink-0 items-center gap-1 transition-opacity ${actionVisibility}`}>
+				<div className={`inno-sidebar-workspace-actions ${actionLayout} z-10 flex shrink-0 items-center gap-0.5 transition-opacity ${actionVisibility}`}>
 					{group.canCreate ? (
 						<IconButton
 							size="compact"
@@ -384,8 +401,8 @@ export function GroupHeader({
 							</IconButton>
 						</div>
 					) : null}
+					{dragHandleRef ? <PanelDragHandle ref={dragHandleRef} label={t("common.movePanel", { name: group.name })} /> : null}
 				</div>
-				{dragHandleRef ? <PanelDragHandle ref={dragHandleRef} label={t("common.movePanel", { name: group.name })} /> : null}
 			</div>
 			{menu ? (
 				<ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />
@@ -451,7 +468,6 @@ export const SessionCard = memo(function SessionCard({
 	onTogglePin,
 	onDelete,
 	onExport,
-	onExportShowcase,
 }: {
 	session: SessionMeta;
 	active: boolean;
@@ -474,54 +490,52 @@ export const SessionCard = memo(function SessionCard({
 	onTogglePin: (id: string) => void;
 	onDelete: (session: SessionMeta) => void;
 	onExport: (session: SessionMeta) => void;
-	onExportShowcase: (session: SessionMeta) => void;
 }) {
 	const { t } = useTranslation();
 	const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 	const [hovered, setHovered] = useState(false);
 	const interactive = hovered || opening || menu !== null;
 	const titleChannel = session.origin ?? session.channels[0] ?? "unknown";
-	const titleState = useTitleMarquee<HTMLDivElement>(session.name, hovered);
-	const menuItems: ContextMenuItem[] = [
-		{
-			label: menuLabel(
-				generating ? <Spinner size={14} /> : <Sparkles size={14} aria-hidden="true" />,
-				t("sidebar.generateTopic"),
-			),
-			onSelect: () => onGenerate(session),
-		},
-		{
-			label: menuLabel(<Pencil size={14} aria-hidden="true" />, t("sidebar.rename")),
-			onSelect: () => onStartEdit(session),
-		},
-		{
-			label: menuLabel(<Download size={14} aria-hidden="true" />, t("sessions.export", "导出为 Markdown")),
-			onSelect: () => onExport(session),
-		},
-		{
-			label: menuLabel(<Clapperboard size={14} aria-hidden="true" />, t("sessions.exportShowcase", "导出为回放案例")),
-			onSelect: () => onExportShowcase(session),
-		},
-		{
-			label: menuLabel(
-				session.archived ? <ArchiveRestore size={14} aria-hidden="true" /> : <Archive size={14} aria-hidden="true" />,
-				session.archived ? t("sidebar.unarchive") : t("sidebar.archive"),
-			),
-			onSelect: () => onArchive(session),
-		},
-		{
-			label: menuLabel(
-				pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />,
-				pinned ? t("sidebar.unpin") : t("sidebar.pin"),
-			),
-			onSelect: () => onTogglePin(session.id),
-		},
-		{
-			label: menuLabel(<Trash2 size={14} aria-hidden="true" />, t("common.delete")),
-			danger: true,
-			onSelect: () => onDelete(session),
-		},
-	];
+	const showChannelBadge = titleChannel !== "web";
+	const titleState = useTitleMarquee<HTMLDivElement>(session.name, hovered, hovered);
+	const menuItems: ContextMenuItem[] = menu
+		? [
+			{
+				label: menuLabel(
+					generating ? <Spinner size={14} /> : <Sparkles size={14} aria-hidden="true" />,
+					t("sidebar.generateTopic"),
+				),
+				onSelect: () => onGenerate(session),
+			},
+			{
+				label: menuLabel(<Pencil size={14} aria-hidden="true" />, t("sidebar.rename")),
+				onSelect: () => onStartEdit(session),
+			},
+			{
+				label: menuLabel(<Download size={14} aria-hidden="true" />, t("sessions.export", "导出为 Markdown")),
+				onSelect: () => onExport(session),
+			},
+			{
+				label: menuLabel(
+					session.archived ? <ArchiveRestore size={14} aria-hidden="true" /> : <Archive size={14} aria-hidden="true" />,
+					session.archived ? t("sidebar.unarchive") : t("sidebar.archive"),
+				),
+				onSelect: () => onArchive(session),
+			},
+			{
+				label: menuLabel(
+					pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />,
+					pinned ? t("sidebar.unpin") : t("sidebar.pin"),
+				),
+				onSelect: () => onTogglePin(session.id),
+			},
+			{
+				label: menuLabel(<Trash2 size={14} aria-hidden="true" />, t("common.delete")),
+				danger: true,
+				onSelect: () => onDelete(session),
+			},
+		]
+		: [];
 	const cardBorderClass = active
 		? "border-transparent bg-[var(--inno-sidebar-active)] shadow-none"
 		: highlightActiveSurface
@@ -531,7 +545,7 @@ export const SessionCard = memo(function SessionCard({
 		<div
 			data-session-id={session.id}
 			data-active={active ? "true" : undefined}
-			className={`inno-sidebar-session-card group/card relative mb-0.5 w-full cursor-pointer select-none rounded-lg border px-1.5 py-[5px] text-left transition-all duration-150 ${cardBorderClass}`}
+			className={`inno-sidebar-session-card group/card relative mb-0.5 w-full cursor-pointer select-none rounded-lg border pl-2 pr-1 py-[5px] text-left transition-all duration-150 ${cardBorderClass}`}
 			role="button"
 			tabIndex={0}
 			onMouseEnter={() => setHovered(true)}
@@ -552,6 +566,8 @@ export const SessionCard = memo(function SessionCard({
 		>
 			<SessionTitleRow
 				session={session}
+				active={active}
+				hovered={hovered}
 				titleState={titleState}
 				editing={editing}
 				editingName={editingName}
@@ -574,18 +590,18 @@ export const SessionCard = memo(function SessionCard({
 						</span>
 					</div>
 				) : (
-					<div className={`inno-sidebar-meta min-w-0 flex-1 truncate text-[var(--inno-text-subtle)]${hovered ? " inno-sidebar-session-preview-fade" : ""}`}>
+					<div className="inno-sidebar-meta min-w-0 flex-1 truncate text-[var(--inno-text-subtle)]">
 						{session.preview || null}
 					</div>
 				)}
-				<div className="inno-sidebar-session-actions-container relative flex h-4 min-w-[2.25rem] shrink-0 items-center justify-end [@media(hover:none)]:h-auto">
+				<div className={`inno-sidebar-session-actions-container relative flex h-4 ${liveStatus || showChannelBadge ? "min-w-[2.25rem]" : "min-w-0"} shrink-0 items-center justify-end [@media(hover:none)]:h-auto`}>
 					{liveStatus ? (
 						<SessionLiveBadge status={liveStatus} queueIndex={queueIndex} runtimeActive={highlightActiveSurface} />
-					) : (
-						<span className={`rounded px-1.5 py-px text-[length:max(9px,calc(var(--inno-ui-font-size)-5px))] font-medium leading-none transition-opacity duration-150 group-hover/card:opacity-0 [@media(hover:none)]:opacity-100 ${channelClass(titleChannel)}`}>
+					) : showChannelBadge ? (
+						<span className={`inno-sidebar-channel-badge rounded px-1.5 py-0.5 font-medium transition-opacity duration-150 group-hover/card:opacity-0 [@media(hover:none)]:opacity-100 ${channelClass(titleChannel)}`}>
 							{channelLabel(titleChannel, t)}
 						</span>
-					)}
+					) : null}
 					{interactive ? (
 						<div className="inno-sidebar-session-actions pointer-events-none absolute right-0 flex items-center gap-0.5 opacity-0 group-hover/card:pointer-events-auto group-hover/card:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
 							{opening ? <Spinner size={12} className="text-[var(--inno-border-strong)]" /> : null}

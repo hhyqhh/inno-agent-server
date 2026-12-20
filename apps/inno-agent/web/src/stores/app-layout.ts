@@ -21,6 +21,11 @@ export const WORKSPACE_MAX_WIDTH = 920;
 /** At and below this viewport width the chat is the only column; other panels become overlays. */
 export const CHAT_ONLY_BP = 960;
 
+/** The browser switches to the workbench rail when the drawer breakpoint no longer applies. */
+export function hasWorkbenchSidebar(viewportWidth: number, isDesktopWindow: boolean): boolean {
+	return isDesktopWindow || viewportWidth > CHAT_ONLY_BP;
+}
+
 /** The desktop Chat panel may only stay pinned when it fits beside the chat. */
 export const DESKTOP_SIDEBAR_EXPANDED_MIN_WIDTH = CHAT_BASELINE_WIDTH + DESKTOP_SIDEBAR_WIDTH;
 
@@ -40,8 +45,8 @@ export function getMaximumSidebarWidth(viewportWidth: number, workspaceWidth = 0
 	return getEffectiveSidebarWidth(viewportWidth - DESKTOP_SIDEBAR_RAIL_WIDTH - (isPreview ? 8 : CHAT_BASELINE_WIDTH + workspaceWidth));
 }
 
-export function getSidebarLayoutWidth(sidebarCollapsed: boolean, isDesktopWindow = false, sidebarWidth = DESKTOP_SIDEBAR_CONTENT_WIDTH): number {
-	if (isDesktopWindow) {
+export function getSidebarLayoutWidth(sidebarCollapsed: boolean, workbenchSidebar = false, sidebarWidth = DESKTOP_SIDEBAR_CONTENT_WIDTH): number {
+	if (workbenchSidebar) {
 		return DESKTOP_SIDEBAR_RAIL_WIDTH + (sidebarCollapsed ? 0 : getEffectiveSidebarWidth(sidebarWidth));
 	}
 	return sidebarCollapsed ? 0 : SIDEBAR_WIDTH;
@@ -60,11 +65,11 @@ export function getMaximumWorkspaceWidth(
 	viewportWidth: number,
 	sidebarCollapsed: boolean,
 	mode: WorkspaceMode,
-	isDesktopWindow = false,
+	workbenchSidebar = false,
 	sidebarWidth = DESKTOP_SIDEBAR_CONTENT_WIDTH,
 ): number {
 	const minWidth = mode === "quarter" ? WORKSPACE_QUARTER_MIN_WIDTH : WORKSPACE_MIN_WIDTH;
-	const availableWidth = viewportWidth - CHAT_BASELINE_WIDTH - getSidebarLayoutWidth(sidebarCollapsed, isDesktopWindow, sidebarWidth);
+	const availableWidth = viewportWidth - CHAT_BASELINE_WIDTH - getSidebarLayoutWidth(sidebarCollapsed, workbenchSidebar, sidebarWidth);
 	return Math.max(minWidth, Math.min(WORKSPACE_MAX_WIDTH, Math.round(availableWidth)));
 }
 
@@ -87,7 +92,7 @@ export function fitPanelLayout(
 	sidebarCollapsed: boolean,
 	workspaceMode: WorkspaceMode,
 	workspaceWidth: number,
-	isDesktopWindow = false,
+	workbenchSidebar = false,
 	sidebarWidth = DESKTOP_SIDEBAR_CONTENT_WIDTH,
 ): FittedPanelLayout | null {
 	if (workspaceMode === "collapsed" || workspaceMode === "full") {
@@ -95,9 +100,13 @@ export function fitPanelLayout(
 	}
 
 	let nextSidebarCollapsed = sidebarCollapsed;
+	// Merged workspace panels sit inside the chat shell (right: 3px), so their
+	// rendered width is workspaceWidth - 3px. Include the inset when fitting.
+	const desktopInset = workbenchSidebar ? 3 : 0;
 	let availableWorkspaceWidth = viewportWidth
 		- CHAT_BASELINE_WIDTH
-		- getSidebarLayoutWidth(nextSidebarCollapsed, isDesktopWindow, sidebarWidth);
+		- getSidebarLayoutWidth(nextSidebarCollapsed, workbenchSidebar, sidebarWidth)
+		+ desktopInset;
 
 	// If the requested workspace would squeeze the chat, hide the optional
 	// left column first. This is used by direct workspace-opening call sites.
@@ -105,7 +114,8 @@ export function fitPanelLayout(
 		nextSidebarCollapsed = true;
 		availableWorkspaceWidth = viewportWidth
 			- CHAT_BASELINE_WIDTH
-			- getSidebarLayoutWidth(true, isDesktopWindow, sidebarWidth);
+			- getSidebarLayoutWidth(true, workbenchSidebar, sidebarWidth)
+			+ desktopInset;
 	}
 
 	let nextWorkspaceMode = workspaceMode;
@@ -130,8 +140,8 @@ export function fitPanelLayout(
 }
 
 /** Whether a quarter-width workspace can open while keeping the sidebar visible. */
-export function canOpenWorkspaceBesideSidebar(viewportWidth: number, workspaceWidth: number, isDesktopWindow = false, sidebarWidth = DESKTOP_SIDEBAR_CONTENT_WIDTH): boolean {
-	const fitted = fitPanelLayout(viewportWidth, false, "quarter", workspaceWidth, isDesktopWindow, sidebarWidth);
+export function canOpenWorkspaceBesideSidebar(viewportWidth: number, workspaceWidth: number, workbenchSidebar = false, sidebarWidth = DESKTOP_SIDEBAR_CONTENT_WIDTH): boolean {
+	const fitted = fitPanelLayout(viewportWidth, false, "quarter", workspaceWidth, workbenchSidebar, sidebarWidth);
 	return fitted?.sidebarCollapsed === false;
 }
 

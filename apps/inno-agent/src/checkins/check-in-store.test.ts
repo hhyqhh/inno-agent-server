@@ -63,6 +63,24 @@ describe("CheckInStore daily plan", () => {
 		expect(status.jobs[0].occurrences[0].scheduledAt).toBe("2026-09-10T01:00:00.000Z");
 	});
 
+	it("builds daily history from persisted occurrences and check-in records", async () => {
+		const job = await createJob();
+		const occurrence = (await checkInStore.getTodayPlan(TODAY)).jobs
+			.find((entry) => entry.jobId === job.id)?.occurrences[0];
+		expect(occurrence).toBeDefined();
+		await completeOccurrence(occurrence!, "run-history");
+
+		const history = await checkInStore.history();
+		expect(history).toHaveLength(1);
+		expect(history[0]).toMatchObject({
+			date: "2026-09-10",
+			checkedIn: true,
+			completedCount: 1,
+			totalCount: 1,
+			items: [{ occurrenceId: occurrence!.occurrenceId, jobId: job.id, jobName: job.name, status: "success" }],
+		});
+	});
+
 	it("requires every planned occurrence when a job runs multiple times", async () => {
 		const job = await createJob({ cron: "0 9,18 * * *" });
 		const plan = await checkInStore.getTodayPlan(TODAY);

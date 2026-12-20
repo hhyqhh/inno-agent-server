@@ -3,9 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { workspaceStore, isStartTab, isStartTabKey, previewTabKey } from "../stores/workspace-store.js";
 import { workspacesStore } from "../stores/workspaces-store.js";
 import { appStore } from "../stores/app-store.js";
-import { btwStore } from "../stores/btw-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
-import { terminalStore } from "../stores/terminal-store.js";
 import { chatStore } from "../stores/chat-store.js";
 import { WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
@@ -33,9 +31,6 @@ describe("Workspace preview tab activation", () => {
 		cleanup();
 		workspaceStore.previewTabs = [];
 		workspaceStore.activePreviewPath = null;
-		await terminalStore.disconnect();
-		for (const tab of [...btwStore.tabsFor("global")]) btwStore.closeTab("global", tab.id);
-		btwStore.setDocked(false, "global");
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
 	});
@@ -108,34 +103,6 @@ describe("Workspace preview tab activation", () => {
 		expect(isStartTabKey(workspaceStore.activePreviewPath)).toBe(true);
 		expect(workspaceStore.selectFile).not.toHaveBeenCalled();
 	});
-	it("mints a fresh start page per plus click at the far right, even after a docked terminal", () => {
-		workspaceStore.previewTabs = [];
-		workspaceStore.activePreviewPath = null;
-		workspaceStore.newStartPage();
-		terminalStore.createTab("docked");
-		workspaceStore.setActiveSurface("terminal");
-		render(<WorkspacePreviewTabs />);
-		fireEvent.click(screen.getByRole("button", { name: "workspaceStart.open" }));
-		const labels = screen.getAllByRole("tab").map((tab) => tab.textContent);
-		expect(labels).toEqual(["workspaceStart.tab", "terminal.tabLabel", "workspaceStart.tab"]);
-		expect(isStartTabKey(workspaceStore.activePreviewPath)).toBe(true);
-		expect(workspaceStore.activeSurface).toBe("preview");
-	});
-	it("closes tabs to the right across file and terminal tabs from the context menu", async () => {
-		workspaceStore.previewTabs = [];
-		workspaceStore.activePreviewPath = null;
-		workspaceStore.newStartPage();
-		terminalStore.createTab("docked");
-		workspaceStore.newStartPage();
-		render(<WorkspacePreviewTabs />);
-		const tabs = screen.getAllByRole("tab");
-		expect(tabs).toHaveLength(3);
-		fireEvent.contextMenu(tabs[0]);
-		fireEvent.click(screen.getByRole("menuitem", { name: "files.closeTabsToRight" }));
-		await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
-		expect(terminalStore.dockedTabs).toHaveLength(0);
-		expect(workspaceStore.previewTabs).toHaveLength(1);
-	});
 	it("preserves scroll, focus and file drafts when the tab row enters and leaves a sidebar drag", () => {
 		appStore.workspaceMode = "full";
 		sessionsStore.currentSessionId = "session-a";
@@ -176,7 +143,7 @@ describe("Workspace preview tab activation", () => {
 		expect(screen.getByRole("tab", { name: "Conversation" })).toBe(conversation);
 		expect(measure.mock.contexts.some((node) => node === plus || (node instanceof Node && strip.contains(node)))).toBe(false);
 	});
-	it("collapses only when closing the final start page", () => {
+	it("collapses after the final file or start tab closes", () => {
 		const collapse = vi.spyOn(appStore, "setWorkspaceMode");
 		workspaceStore.openStartPage();
 		render(<WorkspacePreviewTabs />);
@@ -184,10 +151,8 @@ describe("Workspace preview tab activation", () => {
 		expect(collapse).not.toHaveBeenCalled();
 		expect(workspaceStore.previewTabs).toHaveLength(2);
 		fireEvent.keyDown(screen.getByRole("tab", { name: "a.ts" }), { key: "Delete" });
+		expect(workspaceStore.activePreviewPath).toBe("b.ts");
 		fireEvent.keyDown(screen.getByRole("tab", { name: "b.ts" }), { key: "Delete" });
-		expect(workspaceStore.activePreviewPath != null && isStartTabKey(workspaceStore.activePreviewPath)).toBe(true);
-		expect(collapse).not.toHaveBeenCalled();
-		fireEvent.keyDown(screen.getByRole("tab", { name: "workspaceStart.tab" }), { key: "Delete" });
 		expect(collapse).toHaveBeenCalledWith("collapsed");
 		expect(workspaceStore.previewTabs).toEqual([]);
 	});
@@ -204,6 +169,17 @@ describe("Workspace preview tab activation", () => {
 		// Suppress only restoration; normal subsequent hovering must still work.
 		fireEvent.pointerMove(toggle, { pointerType: "mouse", clientX: 10, clientY: 10 });
 		expect(await screen.findByRole("tooltip")).toBeTruthy();
+	});
+	it("filters and activates tabs from the vertical all-tabs popover", () => {
+		render(<WorkspacePreviewTabs />);
+		fireEvent.click(screen.getByRole("button", { name: "workspaceTabs.expandAll" }));
+		const dialog = screen.getByRole("dialog", { name: "workspaceTabs.openTabs" });
+		fireEvent.change(screen.getByRole("textbox", { name: "workspaceTabs.filterLabel" }), { target: { value: "b.ts" } });
+		expect(dialog.textContent).toContain("b.ts");
+		expect(dialog.textContent).not.toContain("a.ts");
+		const items = Array.from(dialog.querySelectorAll<HTMLElement>('[role="button"]'));
+		fireEvent.click(items.find((item) => item.textContent?.includes("b.ts"))!);
+		expect(workspaceStore.activePreviewPath).toBe("b.ts");
 	});
 });
 
@@ -245,12 +221,14 @@ describe("Workspace preview tab context menu", () => {
 		expect(workspaceStore.activePreviewPath).toBe("a.ts");
 	});
 
-	it("closes all tabs from the context menu", () => {
+	it("closes all file tabs from the context menu and collapses the empty workspace", () => {
+		const collapse = vi.spyOn(appStore, "setWorkspaceMode");
 		render(<WorkspacePreviewTabs />);
 		fireEvent.contextMenu(screen.getByRole("tab", { name: "c.ts" }));
 		fireEvent.click(screen.getByRole("menuitem", { name: "files.closeAllTabs" }));
-		expect(workspaceStore.previewTabs.filter(isStartTab)).toHaveLength(1);
-		expect(isStartTabKey(workspaceStore.activePreviewPath)).toBe(true);
+		expect(workspaceStore.previewTabs).toEqual([]);
+		expect(workspaceStore.activePreviewPath).toBeNull();
+		expect(collapse).toHaveBeenCalledWith("collapsed");
 	});
 
 	it("offers only close-all over the streaming tab without touching file tabs", () => {

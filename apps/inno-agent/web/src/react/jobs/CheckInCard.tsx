@@ -14,15 +14,15 @@ interface CheckInCardProps {
 	refreshSignal?: number;
 }
 
-const RANGE_OPTIONS: Array<{ value: CheckInRange; label: string }> = [
-	{ value: "7d", label: "7天" },
-	{ value: "30d", label: "1个月" },
-	{ value: "1y", label: "1年" },
+const RANGE_OPTIONS: Array<{ value: CheckInRange; labelKey: string }> = [
+	{ value: "7d", labelKey: "jobs.checkIn.range7d" },
+	{ value: "30d", labelKey: "jobs.checkIn.range30d" },
+	{ value: "1y", labelKey: "jobs.checkIn.range1y" },
 ];
 
-const MODE_OPTIONS: Array<{ value: CheckInFilterMode; label: string }> = [
-	{ value: "all", label: "全部" },
-	{ value: "checkin", label: "仅打卡" },
+const MODE_OPTIONS: Array<{ value: CheckInFilterMode; labelKey: string }> = [
+	{ value: "all", labelKey: "jobs.checkIn.modeAll" },
+	{ value: "checkin", labelKey: "jobs.checkIn.modeCheckIn" },
 ];
 
 function localTodayKey(): string {
@@ -140,8 +140,8 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 		: status.dayStatus === "no_tasks"
 			? t("jobs.checkIn.noTasks")
 			: status.todayCheckedIn
-				? `今日已打卡（${status.completedCount}/${status.requiredCount}）`
-				: `今日已完成 ${status.completedCount}/${status.requiredCount} 项必做任务`;
+				? t("jobs.checkIn.todayCheckedIn", { completed: status.completedCount, required: status.requiredCount })
+				: t("jobs.checkIn.todayProgress", { completed: status.completedCount, required: status.requiredCount });
 
 	return (
 		<section
@@ -151,7 +151,7 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 			{/* 顶部单行：标题 + 今日状态 + 统计 + 时间范围与维度切换 */}
 			<div className="mb-4 flex flex-wrap items-center justify-between gap-3">
 				<div className="flex items-center gap-2.5">
-					<h2 className="text-sm font-semibold text-[var(--inno-text)]">学习打卡</h2>
+					<h2 className="text-sm font-semibold text-[var(--inno-text)]">{t("jobs.checkIn.cardTitle")}</h2>
 					{headerStatusText ? (
 						<span className={`text-xs ${status?.todayCheckedIn ? "text-[var(--inno-success)]" : "text-[var(--inno-text-subtle)]"}`}>
 							{headerStatusText}
@@ -161,13 +161,13 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 
 				<div className="flex flex-wrap items-center gap-3 text-xs text-[var(--inno-text-subtle)]">
 					<span>
-						当前连续 <strong className="font-semibold tabular-nums text-[var(--inno-text)]">{status?.currentStreak ?? 0}</strong> 天
+						{t("jobs.checkIn.currentStreakPrefix")} <strong className="font-semibold tabular-nums text-[var(--inno-text)]">{status?.currentStreak ?? 0}</strong> {t("jobs.checkIn.daysUnit")}
 					</span>
 					<span>
-						累计 <strong className="font-semibold tabular-nums text-[var(--inno-text)]">{status?.totalCount ?? 0}</strong> 天
+						{t("jobs.checkIn.totalCountPrefix")} <strong className="font-semibold tabular-nums text-[var(--inno-text)]">{status?.totalCount ?? 0}</strong> {t("jobs.checkIn.daysUnit")}
 					</span>
 					<span>
-						最长 <strong className="font-semibold tabular-nums text-[var(--inno-text)]">{status?.longestStreak ?? 0}</strong> 天
+						{t("jobs.checkIn.longestStreakPrefix")} <strong className="font-semibold tabular-nums text-[var(--inno-text)]">{status?.longestStreak ?? 0}</strong> {t("jobs.checkIn.daysUnit")}
 					</span>
 					<span className="h-3 w-px bg-[var(--inno-border)]" />
 
@@ -186,7 +186,7 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 											: "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
 									}`}
 								>
-									{opt.label}
+									{t(opt.labelKey)}
 								</button>
 							);
 						})}
@@ -207,7 +207,7 @@ export function CheckInCard({ onStatusChange, refreshSignal }: CheckInCardProps)
 											: "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
 									}`}
 								>
-									{opt.label}
+									{t(opt.labelKey)}
 								</button>
 							);
 						})}

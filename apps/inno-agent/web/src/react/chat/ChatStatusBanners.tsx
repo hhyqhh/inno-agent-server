@@ -81,7 +81,7 @@ export function BusyBlocker({
 function sessionLabel(sessionId: string, sessions: Array<{ id: string; name?: string; topic?: string }>): string {
 	const found = sessions.find((s) => s.id === sessionId);
 	const title = found?.topic?.trim() || found?.name?.trim();
-	return title || sessionId.replace(/\.jsonl$/i, "");
+	return title || sessionId;
 }
 
 export function QueuePanel({

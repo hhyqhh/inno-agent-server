@@ -24,3 +24,4 @@ export * from "./Tooltip.js";
 export * from "./WorkbenchPage.js";
 export * from "./input.js";
 export * from "./motion.js";
+export { useScrollEdgeFade } from "./useScrollEdgeFade.js";

@@ -33,8 +33,6 @@ let childLog = "";
 let postgres: TemporaryPostgres | undefined;
 let providerServer: Server;
 let providerRequests = 0;
-let startupResponse: ServerResponse | undefined;
-let startupReleased = false;
 
 function requestLogs(requestId: string): Array<Record<string, unknown>> {
 	return childLog
@@ -87,11 +85,6 @@ beforeAll(async () => {
 	home = mkdtempSync(join(tmpdir(), "inno-smoke-home-"));
 	workspace = mkdtempSync(join(tmpdir(), "inno-smoke-ws-"));
 	providerServer = createHttpServer((req, res) => {
-		if (req.url === "/startup") {
-			startupResponse = res;
-			if (startupReleased) res.end("ready");
-			return;
-		}
 		providerRequests += 1;
 		req.resume();
 		res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -120,23 +113,6 @@ beforeAll(async () => {
 		}),
 		"utf-8",
 	);
-
-	// Hold a real extension session_start hook to reproduce slow Agent startup
-	// without timing assumptions or production-only test switches.
-	mkdirSync(join(home, "config", "extensions"), { recursive: true });
-	writeFileSync(join(home, "config", "extensions", "startup-gate.ts"), `
-export default function (pi) {
-	pi.on("session_start", async () => {
-		await fetch("http://127.0.0.1:${providerPort}/startup");
-	});
-}
-`);
-	mkdirSync(join(workspace, ".tmp"), { recursive: true });
-	writeFileSync(join(workspace, ".tmp", "startup-preview.txt"), "preview during Agent startup");
-	mkdirSync(join(home, "data", "sessions"), { recursive: true });
-	writeFileSync(join(home, "data", "sessions", "startup-history.jsonl"), JSON.stringify({
-		type: "session", version: 3, id: "startup-history", timestamp: new Date().toISOString(), cwd: workspace,
-	}) + "\n");
 
 	// Emit a synthetic response error only for an explicitly marked request.
 	// This tests the defensive listener, not a client-disconnect crash claim.
@@ -838,29 +814,4 @@ describe("server smoke", () => {
 			if (turnId) await api(`/api/chat/${sessionId}/${turnId}/abort`, { method: "POST" });
 		}
 	}, 30_000);
-});
-
-it("roundtrips and clears optional per-model effort without changing the original reasoning flag", async () => {
- const original = JSON.parse(readFileSync(join(home, "config", "config.json"), "utf-8"));
- const provider = original.providers.dummy;
- const save = (thinkingLevel: unknown, extra = {}) => fetch(`http://127.0.0.1:${port}/api/settings/providers`, {
-  method: "PUT", headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ providerId: "dummy", ...provider, preserveApiKey: true, models: [{ ...provider.models[0], thinkingLevel, ...extra }], makeDefault: false }),
- });
- try {
-  const saved = await save("low");
-  expect(saved.status).toBe(200);
-  const settings = await saved.json() as any;
-  expect(settings.configuredModels.find((m: any) => m.id === "dummy-model").thinkingLevel).toBe("low");
-  expect(settings.providers.dummy.models[0].reasoning).toBe(provider.models[0].reasoning);
-  expect(JSON.parse(readFileSync(join(home, "config", "config.json"), "utf-8")).providers.dummy.models[0].thinkingLevel).toBe("low");
-  const invalid = await save("none");
-  expect(invalid.status).toBe(400);
-  const cleared = await save(undefined);
-  expect(cleared.status).toBe(200);
-  const clearedSettings = await cleared.json() as any;
-  expect(clearedSettings.providers.dummy.models[0]).not.toHaveProperty("thinkingLevel");
- } finally {
-  await save(undefined);
- }
 });

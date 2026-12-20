@@ -14,7 +14,7 @@
 
 import { logger } from "../../logger.js";
 import { join } from "node:path";
-import { mkdir } from "node:fs/promises";
+import { mkdirSync } from "node:fs";
 import { segmentForFts } from "../l3/sqlite-store.js";
 
 /** One indexed wiki page (the document unit for retrieval — whole page). */
@@ -142,7 +142,7 @@ export class L2IndexStore {
 		}
 		if (!DatabaseSync) return null;
 		try {
-			await mkdir(l2DataDir, { recursive: true });
+			mkdirSync(l2DataDir, { recursive: true });
 			const db = new DatabaseSync(join(l2DataDir, "index.db"));
 			db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
 			return new L2IndexStore(db);
@@ -152,16 +152,8 @@ export class L2IndexStore {
 		}
 	}
 
-	private _revision = 0;
-
-	/** Monotonically increasing counter bumped on page mutations for graph caching. */
-	get revision(): number {
-		return this._revision;
-	}
-
 	/** Insert or replace a page and its FTS row. */
 	upsertPage(doc: L2PageDoc): void {
-		this._revision += 1;
 		const existing = this.db
 			.prepare("SELECT rowid FROM pages WHERE path = ?")
 			.get(doc.path) as { rowid?: number } | undefined;
@@ -206,7 +198,6 @@ export class L2IndexStore {
 
 	/** Remove a page, its FTS row, and index state. */
 	deletePage(path: string): void {
-		this._revision += 1;
 		const row = this.db.prepare("SELECT rowid FROM pages WHERE path = ?").get(path) as
 			| { rowid?: number }
 			| undefined;

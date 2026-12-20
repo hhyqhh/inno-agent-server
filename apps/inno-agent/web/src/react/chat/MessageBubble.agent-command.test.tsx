@@ -85,6 +85,42 @@ describe("sent Agent command bubbles", () => {
 		expect(document.querySelector("details")).toBeNull();
 	});
 
+	it("renders a command bubble together with attachment chips", () => {
+		render(
+			<MessageBubble
+				message={{
+					role: "user",
+					content: "/skill:planner 请结合附件",
+					timestamp: Date.now(),
+					attachments: {
+						bindings: [],
+						loose: [{ path: "notes.md", kind: "file", source: "workspace" }],
+					},
+				}}
+			/>,
+		);
+
+		expect(document.querySelector(".inno-smart-agent-ref-bubble")?.textContent).toContain("planner");
+		expect(document.querySelector(".inno-user-message")?.textContent).toContain("请结合附件");
+		expect(document.querySelector(".inno-smart-ref-chip")?.textContent).toContain("notes.md");
+	});
+
+	it("restores compaction and scheduler notices as standalone records", () => {
+		const { rerender } = render(
+			<MessageBubble message={{ role: "assistant", content: "上下文已压缩", timestamp: Date.now(), notificationKind: "compaction" }} />,
+		);
+		expect(document.querySelector(".inno-compaction-divider")?.textContent).toContain("上下文已压缩");
+		expect(document.querySelector(".inno-message-actions")).toBeNull();
+
+		rerender(<MessageBubble message={{ role: "assistant", content: "记得喝水", timestamp: Date.now(), notificationKind: "scheduler" }} />);
+		expect(document.querySelector(".inno-reminder-card")?.textContent).toContain("站内定时提醒");
+		expect(document.querySelector(".inno-reminder-card")?.textContent).toContain("记得喝水");
+	});
+
+	it("keeps plain assistant replies full width", () => {
+		render(<MessageBubble message={{ role: "assistant", content: "完整回复", timestamp: Date.now() }} />);
+		expect(document.querySelector(".inno-assistant-message")?.className).toContain("w-full max-w-full");
+	});
 	it("can hide actions on an intermediate assistant fragment", () => {
 		render(
 			<MessageBubble

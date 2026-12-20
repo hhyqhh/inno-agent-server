@@ -9,17 +9,14 @@ interface SkillsStoreEvents {
 
 export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 	skills: SkillInfo[] = [];
-	/** AI-polished metadata for skills added after the bundled initial copy. */
-	displayCopies: SkillDisplayCopies = {};
 	isLoading = false;
 	hasLoaded = false;
 	isUploading = false;
 	error: string | null = null;
-	private loadPromise: Promise<void> | null = null;
 
 	// Detail / file browsing state
 	selectedSkill: string | null = null;
-	/** Pending skill name to open in the lightweight detail modal (e.g. from chat). */
+	/** Skill requested from chat; the panel resolves it after the list loads. */
 	previewSkill: string | null = null;
 	skillTree: WorkspaceTreeNode[] | null = null;
 	isLoadingTree = false;
@@ -31,61 +28,21 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 
 	private treeRequestId = 0;
 	private fileRequestId = 0;
-	private displayCopyRequests = new Set<string>();
-
-	private ensureDisplayCopies(items: Array<Pick<SkillInfo, "name" | "description">>) {
-		const missing = items.filter((item) =>
-			!getFriendlySkillDescription(item.name, "en")
-			&& !this.displayCopies[item.name]
-			&& !this.displayCopyRequests.has(item.name)
-		);
-		if (!missing.length) return;
-		for (const item of missing) this.displayCopyRequests.add(item.name);
-		void this.requestDisplayCopies(missing);
-	}
-
-	private async requestDisplayCopies(items: Array<Pick<SkillInfo, "name" | "description">>) {
-		try {
-			for (let offset = 0; offset < items.length; offset += 20) {
-				const copies = await polishSkills(items.slice(offset, offset + 20));
-				this.displayCopies = { ...this.displayCopies, ...copies };
-				this.emit("change", undefined);
-			}
-		} catch {
-			// Silent best-effort metadata: the next list load may retry failures.
-		} finally {
-			for (const item of items) this.displayCopyRequests.delete(item.name);
-		}
-	}
 
 	async load() {
-		// Deduplicate concurrent loads (e.g. hover prefetch + page mount) and
-		// keep cached skills visible while revalidating in the background.
-		if (this.loadPromise) return this.loadPromise;
-		const showLoading = !this.hasLoaded;
-		if (showLoading) {
-			this.isLoading = true;
-			this.error = null;
+		this.isLoading = true;
+		this.error = null;
+		this.emit("change", undefined);
+		try {
+			this.skills = await listSkills();
+		} catch (err) {
+			this.error = err instanceof Error ? err.message : "Failed to load skills";
+			this.skills = [];
+		} finally {
+			this.isLoading = false;
+			this.hasLoaded = true;
 			this.emit("change", undefined);
 		}
-		this.loadPromise = (async () => {
-			try {
-				this.skills = await listSkills();
-				this.error = null;
-				this.hasLoaded = true;
-				this.ensureDisplayCopies(this.skills);
-			} catch (err) {
-				if (!this.hasLoaded) {
-					this.error = err instanceof Error ? err.message : "Failed to load skills";
-					this.skills = [];
-				}
-			} finally {
-				this.isLoading = false;
-				this.loadPromise = null;
-				this.emit("change", undefined);
-			}
-		})();
-		return this.loadPromise;
 	}
 
 	async upload(file: File) {
@@ -95,7 +52,6 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 		try {
 			const skill = await uploadSkill(file);
 			this.skills = [skill, ...this.skills.filter((item) => item.name !== skill.name)].sort((a, b) => a.name.localeCompare(b.name));
-			this.ensureDisplayCopies([skill]);
 		} catch (err) {
 			this.error = err instanceof Error ? err.message : "Failed to upload skill";
 		} finally {
@@ -113,9 +69,7 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 	async remove(name: string) {
 		await deleteSkill(name);
 		this.skills = this.skills.filter((item) => item.name !== name);
-		if (this.previewSkill === name) {
-			this.previewSkill = null;
-		}
+		if (this.previewSkill === name) this.previewSkill = null;
 		if (this.selectedSkill === name) {
 			this.treeRequestId++;
 			this.fileRequestId++;
@@ -132,13 +86,12 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 	async reload() {
 		const result = await reloadSkills();
 		this.skills = result.skills;
-		this.ensureDisplayCopies(this.skills);
 		this.emit("change", undefined);
 	}
 
 	/* --- File browsing --- */
 
-	/** Request the Skills Warehouse to open the lightweight detail modal for a skill. */
+	/** Request the installed-skill SKILL.md preview modal (e.g. from chat). */
 	openSkillPreview(name: string) {
 		if (this.selectedSkill !== null) {
 			this.treeRequestId++;

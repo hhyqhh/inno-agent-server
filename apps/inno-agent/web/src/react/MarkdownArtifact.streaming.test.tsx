@@ -2,6 +2,7 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MarkdownArtifact } from "./MarkdownArtifact.js";
+import { MarkdownRuntime } from "./MarkdownRuntime.js";
 
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({
@@ -92,5 +93,20 @@ describe("streaming code block stability", () => {
 		await new Promise((resolve) => setTimeout(resolve, 500));
 		expect(container.querySelector("[data-inno-code-body]")).toBe(body);
 	});
+	it("keeps the code body mounted when streaming transitions to static", async () => {
+		const { container, rerender } = render(<MarkdownRuntime content={PYTHON_REPLY} streaming />);
+		const body = container.querySelector("[data-inno-code-body]");
 
+		expect(body).not.toBeNull();
+		rerender(<MarkdownRuntime content={PYTHON_REPLY} streaming={false} />);
+		expect(container.querySelector("[data-inno-code-body]")).toBe(body);
+	});
+
+	it("marks the markdown root with the streaming class only while streaming", () => {
+		const { container, rerender } = render(<MarkdownArtifact content="正在输出内容" streaming />);
+		expect(container.querySelector(".inno-markdown.inno-markdown--streaming")).not.toBeNull();
+
+		rerender(<MarkdownArtifact content="正在输出内容" streaming={false} />);
+		expect(container.querySelector(".inno-markdown--streaming")).toBeNull();
+	});
 });

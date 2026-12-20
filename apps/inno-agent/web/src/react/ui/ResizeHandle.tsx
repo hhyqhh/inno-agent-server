@@ -7,7 +7,7 @@ interface ResizeHandleProps {
 	axis?: "x" | "y";
 	value: number;
 	min: number;
-	max: number;
+	max: number | (() => number);
 	onValueChange: (value: number) => void;
 	onValueCommit?: (value: number) => void;
 	onResizeStart?: () => void;
@@ -16,6 +16,8 @@ interface ResizeHandleProps {
 	"aria-controls"?: string;
 }
 
+const resolveMax = (max: number | (() => number)) => (typeof max === "function" ? max() : max);
+
 /** Edge splitter with pointer capture, keyboard sizing and cancel. */
 export function ResizeHandle(props: ResizeHandleProps) {
 	const axis = props.axis ?? "x";
@@ -23,7 +25,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
 	current.current = props;
 	const start = useRef<{ pointerId: number; coordinate: number; value: number; lastValue: number; element: HTMLElement } | null>(null);
 	const [resizing, setResizing] = useState(false);
-	const clamp = (value: number) => Math.max(current.current.min, Math.min(current.current.max, Math.round(value)));
+	const clamp = (value: number) => Math.max(current.current.min, Math.min(resolveMax(current.current.max), Math.round(value)));
 
 	useEffect(() => {
 		if (!resizing) return;
@@ -73,6 +75,13 @@ export function ResizeHandle(props: ResizeHandleProps) {
 		const cancel = (event: PointerEvent) => {
 			if (event.pointerId === start.current?.pointerId) finish(true, event);
 		};
+		// Lost capture and window blur are cancellation signals, not successful
+		// pointer releases. Discard any pending frame and restore the initial value.
+		const lostCapture = (event: PointerEvent) => {
+			if (event.pointerId !== start.current?.pointerId) return;
+			if (event.buttons !== 0) return;
+			finish(true, event);
+		};
 		const blur = () => finish(true, null);
 		const key = (event: KeyboardEvent) => {
 			if (event.key === "Escape") { event.preventDefault(); finish(true, null); }
@@ -82,7 +91,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
 		window.addEventListener("pointermove", move);
 		window.addEventListener("pointerup", up);
 		window.addEventListener("pointercancel", cancel);
-		window.addEventListener("lostpointercapture", cancel);
+		window.addEventListener("lostpointercapture", lostCapture);
 		window.addEventListener("blur", blur);
 		window.addEventListener("keydown", key);
 		return () => {
@@ -91,7 +100,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
 			window.removeEventListener("pointermove", move);
 			window.removeEventListener("pointerup", up);
 			window.removeEventListener("pointercancel", cancel);
-			window.removeEventListener("lostpointercapture", cancel);
+			window.removeEventListener("lostpointercapture", lostCapture);
 			window.removeEventListener("blur", blur);
 			window.removeEventListener("keydown", key);
 			if (start.current) {
@@ -111,7 +120,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
 			aria-label={props["aria-label"]}
 			aria-controls={props["aria-controls"]}
 			aria-valuemin={props.min}
-			aria-valuemax={props.max}
+			aria-valuemax={resolveMax(props.max)}
 			aria-valuenow={props.value}
 			data-resizing={resizing || undefined}
 			onPointerDown={(event) => {
@@ -133,7 +142,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
 				const step = event.shiftKey ? 32 : 8;
 				const next = event.key === (axis === "y" ? "ArrowUp" : "ArrowLeft") ? props.value - step
 					: event.key === (axis === "y" ? "ArrowDown" : "ArrowRight") ? props.value + step
-						: event.key === "Home" ? props.min : event.key === "End" ? props.max : null;
+						: event.key === "Home" ? props.min : event.key === "End" ? resolveMax(props.max) : null;
 				if (next === null) return;
 				event.preventDefault();
 				const value = clamp(next);

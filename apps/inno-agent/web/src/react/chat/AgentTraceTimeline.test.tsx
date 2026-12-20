@@ -12,7 +12,6 @@ vi.mock("react-i18next", () => ({
 }));
 
 import { AgentTraceTimeline } from "./AgentTraceTimeline.js";
-import { settingsStore } from "../../stores/settings-store.js";
 
 beforeEach(() => {
 	vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -414,7 +413,8 @@ describe("AgentTraceTimeline", () => {
 		expect(shimmering?.textContent).toContain("bash");
 		expect(shimmering?.querySelector(".inno-trace-title-shimmer")?.textContent).toBe("执行中 · bash · printf hello");
 		expect(shimmering?.querySelector(".inno-trace-title-shimmer-target")?.classList.contains("is-full-line")).toBe(true);
-		expect(document.querySelectorAll(".inno-trace-title-shimmer")).toHaveLength(1);
+		expect(document.querySelectorAll(".inno-trace-title-shimmer")).toHaveLength(2);
+		expect(document.querySelector(".inno-trace-live-footer .inno-trace-title-shimmer")?.textContent).toBe("处理中");
 	});
 
 	it("shimmers an open tool row even when the sending flag is unavailable", () => {
@@ -624,9 +624,10 @@ describe("AgentTraceTimeline", () => {
 		expect(document.querySelectorAll(".inno-trace-row")).toHaveLength(5);
 		expect(document.querySelectorAll(".inno-trace-run")).toHaveLength(0);
 		expect(screen.queryByRole("button", { name: /工作过程/ })).toBeNull();
-		const liveWorkStatus = document.querySelector(".inno-trace-work-status");
-		expect(liveWorkStatus?.textContent).toMatch(/^已处理\d+s$/);
-		expect(liveWorkStatus?.firstElementChild?.classList.contains("inno-trace-working-logo")).toBe(true);
+		const liveFooter = document.querySelector(".inno-trace-live-footer");
+		expect(liveFooter?.textContent).toContain("处理中");
+		expect(liveFooter?.querySelector(".inno-trace-work-duration")?.textContent).toMatch(/^\d+s$/);
+		expect(liveFooter?.firstElementChild?.classList.contains("inno-trace-working-logo")).toBe(true);
 	});
 
 	it("folds a run as soon as prose follows it while the turn is still streaming", () => {
@@ -782,37 +783,5 @@ describe("AgentTraceTimeline", () => {
 		fireEvent.click(toggle);
 		expect(screen.getByRole("button", { name: "收起工作过程（1 个步骤）" }).getAttribute("aria-expanded")).toBe("true");
 		expect(screen.getByText("已预载 7 个技能")).toBeTruthy();
-	});
-
-	it("keeps settled timeline expanded without auto-collapsing when taskProcessDisplay is expanded, while still allowing manual collapse", () => {
-		const previousSettings = settingsStore.settings;
-		settingsStore.settings = {
-			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, taskProcessDisplay: "expanded" },
-		} as typeof settingsStore.settings;
-		try {
-			render(
-				<AgentTraceTimeline
-					showText
-					steps={[
-						{ ...thinking, status: "completed", text: "详细思考正文" },
-						{ ...officeTool, status: "completed" },
-						{ id: "answer:done", kind: "answer", status: "completed", title: "回复", text: "最终答复" },
-					]}
-					startedAt="2026-04-06T00:00:00.000Z"
-					finishedAt="2026-04-06T00:00:05.000Z"
-				/>,
-			);
-			const toggle = screen.getByRole("button", { name: /收起工作过程/ });
-			expect(toggle.getAttribute("aria-expanded")).toBe("true");
-			// Process rows are visible, while individual step details stay collapsed on demand.
-			expect(screen.queryByText("详细思考正文")).toBeNull();
-			expect(document.querySelector(".inno-trace-run")).not.toBeNull();
-
-			// User can still manually collapse the settled timeline.
-			fireEvent.click(toggle);
-			expect(screen.getByRole("button", { name: /展开工作过程/ }).getAttribute("aria-expanded")).toBe("false");
-		} finally {
-			settingsStore.settings = previousSettings;
-		}
 	});
 });

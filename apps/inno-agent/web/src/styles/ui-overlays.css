@@ -856,6 +856,179 @@ dialog.inno-dialog.inno-search-overlay[open],
 	.inno-modal-backdrop > * {
 		animation-duration: 0.001ms;
 	}
+	.inno-settings-sticky-title,
+	.inno-settings-sticky-bar,
+	.inno-settings-dialog .inno-ui-segmented-control__thumb {
+		transition: none;
+	}
+}
+
+/* Base layout for `<Dialog scoped>`: confines the backdrop and centered modal
+   to its nearest positioned panel instead of falling back to UA top-left flow. */
+dialog.inno-dialog--scoped {
+	position: absolute;
+	inset: 0;
+	z-index: 60;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 100%;
+	height: 100%;
+	max-width: none;
+	max-height: none;
+	margin: 0;
+	padding: 16px;
+	border: 0;
+	background: rgba(0, 0, 0, 0.4);
+	color: var(--inno-text);
+}
+
+dialog.inno-dialog--scoped:not([open]) {
+	display: none;
+}
+
+/* ─── Settings Modal Design Language ───
+ * Pure-surface modal with borderless neutral-tinted group cards, inset
+ * hairlines that never touch outer card corners, lifted pill controls on
+ * cards, and a sticky header bar that reveals the compact page title once
+ * the user scrolls past the hero heading.
+ */
+.inno-settings-sticky-bar {
+	border-bottom: 1px solid transparent;
+	background: var(--inno-settings-bg);
+	transition: border-color var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-settings-sticky-bar[data-scrolled="true"] {
+	border-bottom-color: var(--inno-settings-divider);
+}
+
+.inno-settings-sticky-title {
+	transition: opacity var(--inno-dur-ui) var(--inno-ease-out), transform var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+/* Keep settings card accordion content visible during height reveal so the
+   outer tinted card never animates as an empty blank rectangle. */
+.inno-settings-card .inno-ui-collapsible {
+	opacity: 1;
+	transition: grid-template-rows var(--inno-dur-modal) var(--inno-ease-out);
+}
+
+.inno-settings-card .inno-ui-collapsible[data-state="open"] {
+	opacity: 1;
+}
+
+.inno-settings-card-divided > * {
+	position: relative;
+	padding: 16px clamp(16px, 2.6vw, 20px);
+}
+
+.inno-settings-card-divided > * + *::before {
+	content: "";
+	position: absolute;
+	top: 0;
+	left: clamp(16px, 2.6vw, 20px);
+	right: clamp(16px, 2.6vw, 20px);
+	height: 1px;
+	background: var(--inno-settings-divider);
+	pointer-events: none;
+}
+
+/* Lifted pill Select triggers inside settings cards */
+.inno-settings-dialog .inno-settings-card .inno-ui-select-trigger {
+	border-radius: 999px;
+	border-color: var(--inno-settings-divider);
+	background: var(--inno-settings-control-bg);
+	padding: 5px 12px 5px 14px;
+	box-shadow: var(--inno-settings-control-shadow);
+}
+
+.inno-settings-dialog .inno-settings-card .inno-ui-select-trigger:hover:not(:disabled),
+.inno-settings-dialog .inno-settings-card .inno-ui-select-trigger[data-state="open"] {
+	border-color: var(--inno-border-strong);
+	background: var(--inno-settings-control-bg);
+}
+
+/* Keep inputs/textareas inside tinted settings cards lifted on control surface */
+.inno-settings-dialog .inno-settings-card .inno-ui-input:not(.inno-ui-input--bare),
+.inno-settings-dialog .inno-settings-card .inno-ui-textarea:not(.inno-ui-textarea--bare) {
+	background: var(--inno-settings-control-bg);
+	border-color: var(--inno-settings-divider);
+}
+
+.inno-settings-dialog .inno-settings-card .inno-ui-input:not(.inno-ui-input--bare):focus-visible,
+.inno-settings-dialog .inno-settings-card .inno-ui-textarea:not(.inno-ui-textarea--bare):focus-visible {
+	border-color: var(--inno-border-strong);
+}
+
+/* Secondary buttons inside tinted cards lift to the control surface. */
+.inno-settings-dialog .inno-settings-card .inno-secondary-button {
+	background: var(--inno-settings-control-bg);
+	border-color: var(--inno-settings-divider);
+	box-shadow: var(--inno-settings-control-shadow);
+}
+
+.inno-settings-dialog .inno-settings-card .inno-secondary-button:hover:not(:disabled) {
+	border-color: var(--inno-border-strong);
+	background: var(--inno-settings-control-bg);
+}
+
+/* Sleek pill SegmentedControl with sliding thumb inside Settings & AddProviderWizard */
+.inno-settings-dialog .inno-ui-segmented-control--default {
+	position: relative;
+	padding: 3px;
+	gap: 2px;
+	border: none;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--inno-text) 6%, transparent);
+}
+
+.inno-settings-dialog .inno-ui-segmented-control--default .inno-ui-segmented-control__thumb {
+	position: absolute;
+	top: 3px;
+	bottom: 3px;
+	left: 0;
+	z-index: 0;
+	border-radius: 999px;
+	background: var(--inno-settings-control-bg);
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 0.5px 1px rgba(0, 0, 0, 0.04);
+	pointer-events: none;
+	transition:
+		transform var(--inno-dur-modal) var(--inno-ease-out),
+		width var(--inno-dur-modal) var(--inno-ease-out);
+}
+
+.inno-settings-dialog .inno-ui-segmented-control--default .inno-ui-segmented-control__option {
+	position: relative;
+	z-index: 1;
+	min-height: 28px;
+	padding: 0 14px;
+	border: none;
+	border-radius: 999px;
+	background: transparent;
+	color: var(--inno-text-subtle);
+	font-size: var(--inno-font-size-body-xs);
+	font-weight: 500;
+	box-shadow: none;
+}
+
+.inno-settings-dialog .inno-ui-segmented-control--default .inno-ui-segmented-control__option[aria-checked="true"] {
+	border: none;
+	background: var(--inno-settings-control-bg);
+	color: var(--inno-text);
+	font-weight: 600;
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.inno-settings-dialog .inno-ui-segmented-control--default[data-has-thumb="true"] .inno-ui-segmented-control__option[aria-checked="true"],
+.inno-settings-dialog .inno-ui-segmented-control--default[data-has-thumb="true"] .inno-ui-segmented-control__option[aria-checked="true"]:hover:not(:disabled) {
+	background: transparent;
+	box-shadow: none;
+}
+
+/* Unified default modal backdrop for native top-layer <Dialog> instances. */
+dialog.inno-dialog:not(.inno-dialog--scoped):not(.inno-search-overlay)::backdrop {
+	background: rgba(0, 0, 0, 0.4);
 }
 
 /* Confirmation/prompt dialog (shared Dialog in the body top layer). Resets UA
@@ -867,7 +1040,7 @@ dialog.inno-dialog.inno-search-overlay[open],
 	border: 0;
 	background: transparent;
 }
-.inno-prompt-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+.inno-prompt-dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
 .inno-prompt-dialog:not([open]) { display: none; }
 
 /* File delete confirmation (shared Dialog in the body top layer). Tailwind
@@ -877,7 +1050,7 @@ dialog.inno-dialog.inno-search-overlay[open],
 	margin: auto;
 	max-width: calc(100vw - 32px);
 }
-.inno-confirm-dialog::backdrop { background: rgba(0, 0, 0, 0.2); }
+.inno-confirm-dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
 .inno-confirm-dialog:not([open]) { display: none; }
 
 /* WorkspaceSwitchConfirm dialog — clean table-aligned confirmation modal. */
@@ -1000,4 +1173,3 @@ dialog.inno-dialog.inno-search-overlay[open],
 	gap: 8px;
 	padding: 16px 24px 20px;
 }
-

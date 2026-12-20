@@ -13,6 +13,13 @@ function isHighRiskPermission(pending: PendingPermission): boolean {
 	return Boolean(text && HIGH_RISK_COMMAND_RE.test(text));
 }
 
+function surfaceIcon(pending: PendingPermission) {
+	if (pending.command) return <Terminal size={13} aria-hidden="true" />;
+	if (pending.path) return <FileText size={13} aria-hidden="true" />;
+	if (pending.source === "skill_input" || pending.source === "skill_read") return <Puzzle size={13} aria-hidden="true" />;
+	return <Wrench size={13} aria-hidden="true" />;
+}
+
 /** Approval card for a parked workspace write/edit approval. The agent loop is
  *  blocked until the user picks one of the three decisions; every dismissal
  *  path on the server (timeout, abort, turn end) resolves to a deny. */

@@ -94,8 +94,6 @@ The operator seeds the provider catalog in `config.json`; each account only pick
 
 ## Configuration
 
-Optional per-model reasoning effort is described in [Reasoning effort](docs/reasoning-effort.md).
-
 `runtime/config/config.json` (template: [`config.example.json`](./config.example.json)):
 
 ```json
@@ -218,10 +216,6 @@ Join the WeChat user group to ask questions, share use cases, and follow updates
 ## License
 
 [MIT](./LICENSE). This project depends on the Pi SDK (`@earendil-works/pi-*` packages by Mario Zechner), also MIT-licensed and consumed via npm.
-
-### Third-party licenses
-
-The preview-side WYSIWYG document editors include an **AGPL-3.0** component: [PPTist](https://github.com/pipipi-pikachu/PPTist) (pptx editing, vendored build staged by `scripts/prepare-pptist.sh`). Distributed builds of the web UI therefore carry AGPL obligations for that component; its source and our modifications are available in this repository (the pinned upstream commit plus `scripts/patches/pptist-embed.patch`). The xlsx editor ([IronCalc](https://github.com/ironcalc/IronCalc), `@ironcalc/wasm-xlsx`) is dual-licensed **MIT OR Apache-2.0**, and the docx editor ([EigenPal DOCX Editor](https://www.docx-editor.dev/), `@docx-editor.dev/*`) is **Apache-2.0**.
 
 ## Citation
 

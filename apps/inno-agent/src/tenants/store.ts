@@ -496,6 +496,14 @@ export class TenantStore {
 		return rows.rows[0]?.workspace_id ?? null;
 	}
 
+	async listWorkspaceSessionIds(context: TenantContext, workspaceId: string): Promise<string[]> {
+		const rows = await this.pool.query<{ session_id: string }>(
+			"SELECT session_id FROM session_workspaces WHERE tenant_id = $1 AND workspace_id = $2 ORDER BY session_id",
+			[context.tenantId, workspaceId],
+		);
+		return rows.rows.map((row) => row.session_id);
+	}
+
 	async deleteSessionWorkspace(context: TenantContext, sessionId: string): Promise<void> {
 		await this.pool.query(
 			"DELETE FROM session_workspaces WHERE tenant_id = $1 AND session_id = $2",

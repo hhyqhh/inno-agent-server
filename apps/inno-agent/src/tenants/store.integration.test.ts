@@ -70,6 +70,32 @@ describe("personal tenant store", () => {
 		expect(await store.findResourceOwner("channel", "bridge:test-token-hash")).toEqual(b);
 	});
 
+	it("lists durable workspace session bindings within the tenant boundary", async () => {
+		const a = await store.ensurePersonalTenant("user-a");
+		const b = await store.ensurePersonalTenant("user-b");
+		const sessions = [
+			[a, "workspace-activity-a-1", "workspace-activity-a"],
+			[a, "workspace-activity-a-2", "workspace-activity-a"],
+			[a, "workspace-activity-other", "workspace-activity-other"],
+			[b, "workspace-activity-b", "workspace-activity-a"],
+		] as const;
+		await Promise.all(sessions.map(([tenant, sessionId, workspaceId]) => pool.query(
+			`INSERT INTO durable_sessions (id, tenant_id, workspace_id, name, provider, model_id)
+			 VALUES ($1, $2, $3, $1, 'test', 'test-model')`,
+			[sessionId, tenant.tenantId, workspaceId],
+		)));
+		await store.setSessionWorkspace(a, "workspace-activity-a-1", "workspace-activity-a");
+		await store.setSessionWorkspace(a, "workspace-activity-a-2", "workspace-activity-a");
+		await store.setSessionWorkspace(a, "workspace-activity-other", "workspace-activity-other");
+		await store.setSessionWorkspace(b, "workspace-activity-b", "workspace-activity-a");
+
+		expect(await store.listWorkspaceSessionIds(a, "workspace-activity-a")).toEqual([
+			"workspace-activity-a-1",
+			"workspace-activity-a-2",
+		]);
+		expect(await store.listWorkspaceSessionIds(b, "workspace-activity-a")).toEqual(["workspace-activity-b"]);
+	});
+
 	it("atomically fences scheduled occurrence claims and recovers expired leases", async () => {
 		const a = await store.ensurePersonalTenant("user-a");
 		const b = await store.ensurePersonalTenant("user-b");

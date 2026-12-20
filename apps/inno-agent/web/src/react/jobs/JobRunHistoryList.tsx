@@ -1,14 +1,15 @@
+import { useTranslation } from "react-i18next";
 import type { JobRunRecord } from "../../types/jobs.js";
-import { Spinner } from "../ui/Spinner.js";
+import { JobRunHistorySkeleton } from "../ui/index.js";
 
 interface JobRunHistoryListProps {
 	runs: JobRunRecord[];
 	isLoading: boolean;
 }
 
-function formatRunTime(iso: string): string {
+function formatRunTime(iso: string, locale: string): string {
 	try {
-		return new Date(iso).toLocaleString("zh-CN", {
+		return new Date(iso).toLocaleString(locale, {
 			month: "numeric",
 			day: "numeric",
 			hour: "2-digit",
@@ -27,6 +28,7 @@ function formatDuration(ms?: number): string {
 }
 
 export function JobRunHistoryList({ runs, isLoading }: JobRunHistoryListProps) {
+	const { t, i18n } = useTranslation();
 	if (isLoading && runs.length === 0) {
 		return <JobRunHistorySkeleton />;
 	}
@@ -34,7 +36,7 @@ export function JobRunHistoryList({ runs, isLoading }: JobRunHistoryListProps) {
 	if (runs.length === 0) {
 		return (
 			<div className="rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] py-12 text-center text-xs text-[var(--inno-text-subtle)]">
-				还没有执行记录
+				{t("jobs.runs.empty")}
 			</div>
 		);
 	}
@@ -50,13 +52,13 @@ export function JobRunHistoryList({ runs, isLoading }: JobRunHistoryListProps) {
 							? "bg-[var(--inno-accent)]"
 							: "bg-[var(--inno-text-subtle)]";
 				const statusLabel = run.status === "success"
-					? "成功"
+					? t("jobs.runs.statusSuccess")
 					: run.status === "error"
-						? "失败"
+						? t("jobs.runs.statusError")
 						: run.status === "running"
-							? "运行中"
-							: "已跳过";
-				const triggerLabel = run.trigger === "manual" ? "手动" : run.trigger === "api" ? "API" : "定时";
+							? t("jobs.runs.statusRunning")
+							: t("jobs.runs.statusSkipped");
+				const triggerLabel = run.trigger === "manual" ? t("jobs.runs.triggerManual") : run.trigger === "api" ? "API" : t("jobs.runs.triggerScheduled");
 				const detail = run.error || run.outputPreview;
 
 				return (
@@ -72,7 +74,7 @@ export function JobRunHistoryList({ runs, isLoading }: JobRunHistoryListProps) {
 							<div className="flex shrink-0 items-center gap-3 text-xs tabular-nums text-[var(--inno-text-subtle)]">
 								{run.pushedToChannel ? <span>{run.pushedToChannel}</span> : null}
 								<span>{formatDuration(run.durationMs)}</span>
-								<span>{formatRunTime(run.startedAt)}</span>
+								<span>{formatRunTime(run.startedAt, i18n.language)}</span>
 							</div>
 						</div>
 						{detail ? (

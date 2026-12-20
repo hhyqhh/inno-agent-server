@@ -234,19 +234,13 @@ export function MarkdownFullscreenDialog({
 }) {
 	useFullscreenDialog(open, onClose);
 	if (!open || typeof document === "undefined") return null;
-	const hasMacWindowControls = Boolean(
-		window.innoDesktop && /Mac/i.test(window.navigator.platform),
-	);
 	return createPortal(
 		<div
 			role="dialog"
 			aria-modal="true"
 			aria-label={ariaLabel ?? title}
-			className={`inno-markdown-fullscreen${hasMacWindowControls ? " is-macos-window" : ""}`}
+			className="inno-markdown-fullscreen"
 		>
-			{/* A horizontal inset still puts tools in the native traffic-light row.
-			    Reserve the existing window-chrome height for every fullscreen viewer. */}
-			{hasMacWindowControls ? <div className="inno-markdown-fullscreen-titlebar" aria-hidden="true" /> : null}
 			<div className="inno-markdown-fullscreen-header">
 				<span className="inno-markdown-fullscreen-title">{title}</span>
 				<div className="inno-markdown-fullscreen-actions">
