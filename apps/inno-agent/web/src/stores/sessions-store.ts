@@ -69,6 +69,7 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 	/** Undefined keeps the default workspace choice. Null explicitly starts a temporary chat. */
 	preselectedWorkspaceId: string | null | undefined;
 	private _openRequestId = 0;
+	private _createRequestId = 0;
 	private _activationController: AbortController | null = null;
 	/** Set when a queue-backed op (create/activate) got a 409 session_busy:
 	 *  another session's turn holds the shared prompt queue. The UI offers to
@@ -433,6 +434,7 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 	 */
 	async createSessionWith(input: CreateSessionInput = {}): Promise<string | null> {
 		const requestId = ++this._openRequestId;
+		const createRequestId = ++this._createRequestId;
 		const createInput = input.runtime === undefined && (this.durableEnabled || this.durableRequired)
 			? { ...input, runtime: "durable" as const }
 			: input;
@@ -455,12 +457,16 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 			// turn holds the queue; the 45s ceiling is only a last-resort guard
 			// (first-time preset downloads can legitimately take a while).
 			const created = await withTimeout(createSession(createInput), 45_000, "创建会话超时，请重试");
+			// Refresh side panels so the new session/workspace shows up even if the user switched away.
+			void workspacesStore.load();
+			if (requestId !== this._openRequestId) {
+				void this.refresh();
+				return null;
+			}
 			this.busyBlocker = null;
 			this._lastCreateInput = null;
 			this._messageCache.delete(created.id);
 			chatStore.clear();
-			// Refresh side panels so the new workspace shows up.
-			void workspacesStore.load();
 			// Session creation is a background transition for the sidebar. Keep its
 			// current rows visible while syncing instead of replacing them with the
 			// full-page loading state used during initial load.
@@ -496,6 +502,9 @@ export class SessionsStoreImpl extends EventEmitter<SessionsStoreEvents> {
 			this.emit("change", undefined);
 			return null;
 		} finally {
+			if (createRequestId === this._createRequestId) {
+				this.isLoading = false;
+			}
 			this.emit("change", undefined);
 		}
 	}

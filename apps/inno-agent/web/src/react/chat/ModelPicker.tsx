@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Settings2, Star } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useTranslation } from "react-i18next";
@@ -65,9 +65,16 @@ export function ModelPicker({
 	const thinkingBusy = isSavingThinkingLevel || isSavingModel;
 	// Track live drag/keyboard previews so the rolling label updates immediately before commit.
 	const [previewLevel, setPreviewLevel] = useState<InnoThinkingLevel | null>(null);
+	const wasSavingThinkingRef = useRef(false);
 	useEffect(() => {
 		setPreviewLevel(null);
 	}, [selectedKey, currentLevel, open]);
+	useEffect(() => {
+		if (wasSavingThinkingRef.current && !isSavingThinkingLevel) {
+			setPreviewLevel(null);
+		}
+		wasSavingThinkingRef.current = isSavingThinkingLevel;
+	}, [isSavingThinkingLevel]);
 	const displayLevel = previewLevel ?? currentLevel;
 	const isMaxThinking = Boolean(
 		thinkingOptions &&

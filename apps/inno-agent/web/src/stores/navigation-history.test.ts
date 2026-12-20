@@ -44,4 +44,17 @@ describe("navigation history", () => {
 		reloaded.initializeNavigationHistory();
 		expect(reloaded.getNavigationAvailability()).toEqual({ canGoBack: false, canGoForward: true });
 	});
+
+	it("does not corrupt history state when navigating forward past a stale maxIndex after reload", async () => {
+		const history = await import("./navigation-history.js");
+		history.initializeNavigationHistory();
+		history.syncNavigationHistory(new URL("/a", location.href), "push");
+		await go(-1);
+		// Simulate reloading on entry 0 while its saved maxIndex was still 0.
+		vi.resetModules();
+		const reloaded = await import("./navigation-history.js");
+		reloaded.initializeNavigationHistory();
+		await go(1);
+		expect(reloaded.getNavigationAvailability()).toEqual({ canGoBack: true, canGoForward: false });
+	});
 });

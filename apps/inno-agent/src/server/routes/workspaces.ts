@@ -612,12 +612,17 @@ export async function handleWorkspacesRoutes(
 		// this workspace's sessions.
 		const sessionIds = await tenantStore.listWorkspaceSessionIds(requestTenant, workspaceId);
 		const activity = await Promise.all(sessionIds.map(async (sessionId) => {
-			if (!await ownsSession(sessionId)) return null;
+			if (!await ownsSession(sessionId)) {
+				logger.warn(
+					{ workspaceId, sessionId, tenantId: requestTenant.tenantId },
+					"skipping workspace activity for unowned session binding",
+				);
+				return null;
+			}
 			return getWorkspaceFileActivities(ctx.stateKv, {
 				sessionId,
 				workspaceId,
 				workspaceRoot,
-				includeAttachmentFallback: Boolean(workspaceRoot),
 			});
 		}));
 		const lastSeenByPath = new Map<string, string>();
@@ -626,15 +631,24 @@ export async function handleWorkspacesRoutes(
 			if (!session) continue;
 			trackingIncomplete ||= session.trackingIncomplete;
 			for (const file of session.files) {
-				const previous = lastSeenByPath.get(file.path) ?? "";
-				if (file.lastSeenAt > previous) lastSeenByPath.set(file.path, file.lastSeenAt);
+				const previous = lastSeenByPath.get(file.path);
+				if (previous === undefined || file.lastSeenAt > previous) lastSeenByPath.set(file.path, file.lastSeenAt);
 			}
 		}
-		json(res, 200, {
-			files: [...lastSeenByPath].map(([path, lastSeenAt]) => ({ path, lastSeenAt }))
-				.sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt)),
-			trackingIncomplete,
-		});
+		const files = [...lastSeenByPath]
+			.map(([path, lastSeenAt]) => ({ path, lastSeenAt }))
+			.sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
+		logger.debug(
+			{
+				workspaceId,
+				tenantId: requestTenant.tenantId,
+				sessionCount: sessionIds.length,
+				fileCount: files.length,
+				trackingIncomplete,
+			},
+			"loaded workspace file activity",
+		);
+		json(res, 200, { files, trackingIncomplete });
 		return true;
 	}
 

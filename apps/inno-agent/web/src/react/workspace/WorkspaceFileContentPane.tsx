@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Check, Download, Pencil } from "lucide-react";
 import { triggerDownload } from "../../api/workspace.js";
@@ -32,7 +32,9 @@ export const FileContentPane = memo(function FileContentPane({
 		error: workspaceStore.previewError || workspaceStore.error,
 		streamingPreview: workspaceStore.streamingPreview,
 		activePreviewPath: workspaceStore.activePreviewPath,
+		hasUnsavedEdits: workspaceStore.hasUnsavedEdits,
 	}));
+	const editorRootRef = useRef<HTMLDivElement>(null);
 	const [previewLeading, setPreviewLeading] = useState<WorkspaceFileBarLeadingEntry>(null);
 	const canEdit = state.file != null && isEditable(state.file.kind);
 
@@ -50,28 +52,33 @@ export const FileContentPane = memo(function FileContentPane({
 	}, [state.file?.name, t]);
 
 	const isTextDirty = state.isEditing && state.file != null && state.editBuffer !== (state.file.content ?? "");
+	const isEditorActive = state.isEditing
+		&& state.file != null
+		&& !state.streamingPreview
+		&& !isStartTabKey(state.activePreviewPath);
 
 	useEffect(() => {
-		if (!state.isEditing) return;
+		if (!isEditorActive) return;
 		const onKeyDown = (event: KeyboardEvent) => {
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+				if (editorRootRef.current?.closest("[inert], [aria-hidden='true']")) return;
 				event.preventDefault();
 				void handleSaveTextFile();
 			}
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [handleSaveTextFile, state.isEditing]);
+	}, [handleSaveTextFile, isEditorActive]);
 
 	useEffect(() => {
-		if (!isTextDirty) return;
+		if (!state.hasUnsavedEdits) return;
 		const onBeforeUnload = (event: BeforeUnloadEvent) => {
 			event.preventDefault();
 			event.returnValue = "";
 		};
 		window.addEventListener("beforeunload", onBeforeUnload);
 		return () => window.removeEventListener("beforeunload", onBeforeUnload);
-	}, [isTextDirty]);
+	}, [state.hasUnsavedEdits]);
 
 	const handleCancelEditing = useCallback(() => {
 		if (isTextDirty && typeof window !== "undefined" && typeof window.confirm === "function") {
@@ -90,7 +97,7 @@ export const FileContentPane = memo(function FileContentPane({
 	if (state.isEditing && state.file) {
 		const isMd = state.file.kind === "markdown";
 		return (
-			<div className="flex h-full flex-col">
+			<div ref={editorRootRef} className="flex h-full flex-col">
 				<WorkspaceFileBar
 					name={state.file.name}
 					path={state.file.path}
@@ -108,6 +115,7 @@ export const FileContentPane = memo(function FileContentPane({
 						<span className="inno-filebar-action-label">{t("common.save", "保存")}</span>
 					</Button>
 				</WorkspaceFileBar>
+				{state.error ? <div className="px-4 py-2 text-xs text-[var(--inno-danger)]">{state.error}</div> : null}
 				<div key={state.activePreviewPath} className="min-h-0 flex-1">
 					{isMd ? (
 						<MarkdownEditorPane value={state.editBuffer} onChange={updateEditBuffer} />

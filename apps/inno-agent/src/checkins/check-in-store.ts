@@ -146,13 +146,18 @@ export abstract class CheckInStore {
 
 	/** Read the tenant-scoped occurrence ledger as daily history for the UI.
 	 * No client-provided dates or completion flags are accepted. */
-	async history(): Promise<CheckInHistoryDay[]> {
-		const [records, occurrences, jobs] = await Promise.all([
+	async history(now: Date = new Date()): Promise<CheckInHistoryDay[]> {
+		const [records, occurrences, jobs, todayPlan] = await Promise.all([
 			this.readCheckInRecords(),
 			this.listOccurrenceRecords(),
 			this.jobs(),
+			this.getTodayPlan(now),
 		]);
 		const recordByDate = new Map(records.map((record) => [record.date, record]));
+		const todayOccurrences = todayPlan.jobs.flatMap((job) => job.occurrences);
+		const todayCompleted = todayOccurrences.length > 0
+			&& todayOccurrences.every((occurrence) => occurrence.status === "success" || occurrence.status === "skipped");
+		if (!todayCompleted) recordByDate.delete(todayPlan.today);
 		const jobNameById = new Map(jobs.map((job) => [job.id, job.name]));
 		const itemsByDate = new Map<string, CheckInHistoryItem[]>();
 		for (const record of occurrences) {

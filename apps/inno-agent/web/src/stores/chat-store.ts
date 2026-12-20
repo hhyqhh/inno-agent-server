@@ -707,7 +707,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 				// The blocking turn may have already ended.
 			}
 		}
-		if (pending) {
+		if (pending && this.currentSessionContext === pending.sessionId) {
 			await this.send(pending.prompt, pending.images, pending.sessionId, pending.attachments);
 		} else {
 			void this.refreshQueue();

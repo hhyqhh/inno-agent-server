@@ -507,6 +507,10 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 		}
 	}
 
+	get hasUnsavedEdits(): boolean {
+		return this.previewTabs.some((tab) => tab.isEditing && tab.editBuffer !== (tab.file?.content ?? ""));
+	}
+
 	startEditing(): void {
 		if (!this.currentFile || this.currentFile.content == null) return;
 		this.isEditing = true;
@@ -522,6 +526,7 @@ export class WorkspaceStoreImpl extends EventEmitter<WorkspaceStoreEvents> {
 	cancelEditing(): void {
 		this.isEditing = false;
 		this.editBuffer = "";
+		this.previewState.error = "";
 		this.notifyPreview();
 	}
 

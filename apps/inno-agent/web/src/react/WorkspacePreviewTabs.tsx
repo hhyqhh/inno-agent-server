@@ -33,7 +33,9 @@ export function reconcileWorkspaceTabs(preferredNextKey?: string | null): void {
 	workspaceStore.syncTabOrder(workspaceStore.previewTabs.map(previewTabKey));
 	if (preferredNextKey && activateTabKey(preferredNextKey)) return;
 	if (workspaceStore.previewTabs.length > 0 || workspaceStore.streamingPreview) {
-		workspaceStore.setActiveSurface("preview");
+		if (workspaceStore.activeSurface !== "conversation") {
+			workspaceStore.setActiveSurface("preview");
+		}
 		return;
 	}
 	workspaceStore.setActiveSurface("preview");
@@ -197,7 +199,15 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 		if (tab?.file) workspaceStore.activatePreview(path);
 		else if (tab) void workspaceStore.selectFile(tab.path, undefined, tab.workspaceId ?? null);
 	};
+	const confirmCloseDirtyTabs = (keys: readonly string[]): boolean => {
+		const hasDirty = workspaceStore.previewTabs.some((tab) =>
+			keys.includes(previewTabKey(tab)) && tab.isEditing && tab.editBuffer !== (tab.file?.content ?? ""),
+		);
+		if (!hasDirty || typeof window === "undefined" || typeof window.confirm !== "function") return true;
+		return window.confirm(t("workspace.discardUnsavedChanges", "当前文件有未保存的修改，确定放弃并关闭吗？"));
+	};
 	const close = (path: string) => {
+		if (!confirmCloseDirtyTabs([path])) return;
 		const neighborKey = value === path ? pickNeighborTabKey(orderedTabKeys, path) : null;
 		workspaceStore.closePreview(path);
 		if (workspaceStore.previewTabs.some((tab) => previewTabKey(tab) === path)) return;
@@ -206,6 +216,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 	};
 	const closeTabKeys = (keys: readonly string[], anchorKey?: string) => {
 		if (keys.length === 0) return;
+		if (!confirmCloseDirtyTabs(keys)) return;
 		const activeWasClosed = keys.includes(value);
 		for (const key of keys) workspaceStore.closePreview(key);
 		if (anchorKey && activeWasClosed) activateTabKey(anchorKey);
