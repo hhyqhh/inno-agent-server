@@ -40,6 +40,7 @@ function normalizeRecordedPath(workspaceRoot: string, rawPath: string): string |
 
 	let normalized: string;
 	if (isAbsolute(value)) {
+		if (!workspaceRoot) return null;
 		const absolute = resolve(value);
 		const root = resolve(workspaceRoot);
 		if (!isWithin(root, absolute)) return null;
@@ -243,12 +244,14 @@ async function legacyAttachmentActivities(
 	const entries = await readSessionAttachments(kv, sessionId);
 	const map = new Map<string, WorkspaceFileActivity>();
 	let incomplete = false;
+	let hasAttachments = false;
 	for (const entry of entries) {
 		if (typeof entry.workspaceId !== "string" || !entry.workspaceId) {
 			incomplete = true;
 			continue;
 		}
 		if (entry.workspaceId !== workspaceId) continue;
+		hasAttachments = true;
 		const attachments = entry.attachments;
 		if (!attachments) continue;
 		const timestamp = typeof entry.timestamp === "number" ? entry.timestamp : typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
@@ -259,7 +262,7 @@ async function legacyAttachmentActivities(
 			addEphemeralActivity(map, { sessionId, workspaceId, path, access: "read", firstSeenAt: seenAt, lastSeenAt: seenAt });
 		}
 	}
-	return { files: [...map.values()], incomplete, hasAttachments: entries.length > 0 };
+	return { files: [...map.values()], incomplete, hasAttachments };
 }
 
 /**
@@ -275,13 +278,18 @@ export async function getWorkspaceFileActivities(
 		workspaceId: string;
 		workspaceRoot: string;
 		hasSessionHistory?: boolean;
+		/** Disable disk-root-relative legacy attachment normalization for
+		 * manifest-only reads that have no materialized workspace root. */
+		includeAttachmentFallback?: boolean;
 	},
 ): Promise<{ files: WorkspaceFileActivity[]; trackingIncomplete: boolean }> {
 	const map = new Map<string, WorkspaceFileActivity>();
 	const current = await kv.get<WorkspaceActivitySession>(activityKey(input.sessionId));
 	const currentFiles = current?.files.filter((entry) => entry.workspaceId === input.workspaceId) ?? [];
 	for (const entry of currentFiles) addEphemeralActivity(map, entry);
-	const legacyAttachments = await legacyAttachmentActivities(kv, input.sessionId, input.workspaceId, input.workspaceRoot);
+	const legacyAttachments = input.includeAttachmentFallback === false
+		? { files: [], incomplete: false, hasAttachments: false }
+		: await legacyAttachmentActivities(kv, input.sessionId, input.workspaceId, input.workspaceRoot);
 	for (const entry of legacyAttachments.files) addEphemeralActivity(map, entry);
 	const currentIncomplete = current?.trackingIncomplete === true;
 	// Only treat attachment metadata as a fallback when no current activity

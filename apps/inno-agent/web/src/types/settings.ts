@@ -1,18 +1,35 @@
-export interface InnoModelInfo {
+export type InnoThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+/** Display name of a thinking stop: a level, or "on" for the enabled half of an on/off model. */
+export type InnoThinkingLabel = InnoThinkingLevel | "on";
+
+/** Thinking stops a model supports, as the backend resolved them. */
+export interface InnoThinkingSupport {
+	/** Supported levels, lowest first. Empty when the model does not reason. */
+	thinkingLevels?: InnoThinkingLevel[];
+	/** Stops whose display name differs from the level itself. */
+	thinkingLabels?: Partial<Record<InnoThinkingLevel, InnoThinkingLabel>>;
+	/** Level conversation turns use; unset falls back to `thinkingLevel`. */
+	chatThinkingLevel?: InnoThinkingLevel;
+}
+
+export interface InnoModelInfo extends InnoThinkingSupport {
 	id: string;
 	name: string;
 	provider: string;
 	reasoning: boolean;
+	thinkingLevel?: InnoThinkingLevel;
 	input: Array<"text" | "image">;
 	contextWindow: number;
 	maxTokens: number;
 	baseUrl?: string;
 }
 
-export interface InnoProviderModel {
+export interface InnoProviderModel extends InnoThinkingSupport {
 	id: string;
 	name: string;
 	reasoning: boolean;
+	thinkingLevel?: InnoThinkingLevel;
 	input: Array<"text" | "image">;
 	contextWindow: number;
 	maxTokens: number;
@@ -30,6 +47,7 @@ export interface InnoProviderSettings {
 
 export interface UpsertProviderRequest {
 	providerId: string;
+	previousProviderId?: string;
 	baseUrl: string;
 	apiKey: string;
 	api: string;
@@ -90,6 +108,8 @@ export interface InnoSettings {
 	defaultModel: string;
 	configuredModels?: InnoModelInfo[];
 	availableModels?: InnoModelInfo[];
+	/** Level the running session is at, for display before the user picks one. */
+	activeThinkingLevel?: InnoThinkingLevel;
 	providers: Record<string, InnoProviderSettings>;
 	server?: { port: number };
 	feishu?: { appId: string; appSecret: string }; // appSecret masked

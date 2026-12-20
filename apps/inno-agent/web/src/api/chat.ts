@@ -1,5 +1,5 @@
 import { apiFetch, streamSSE, streamSSEGet } from "./client.js";
-import type { ChatAttachments, PermissionDecisionKind, QuestionnaireResult, StreamEventEnvelope, StreamSnapshot } from "../types/chat.js";
+import type { CancelledQuestion, ChatAttachments, PermissionDecisionKind, QuestionnaireResult, StreamEventEnvelope, StreamSnapshot } from "../types/chat.js";
 
 /** A chat image already stored in the workspace object store. Bytes never ride in the chat body. */
 export interface ChatImageRef {
@@ -65,14 +65,23 @@ export async function getChatStatus(sessionId: string): Promise<{ found: boolean
 	return apiFetch(`/api/chat/status/${encodeURIComponent(sessionId)}`);
 }
 
+export interface ChatQueueItem {
+	sessionId: string;
+	turnId: string;
+	status: "queued" | "running";
+	questionPending: boolean;
+	promptPreview: string;
+	createdAt: string;
+}
+
 export interface SubmitChatQuestionResponse {
 	accepted: boolean;
-	/** The owning turn is gone (server restarted). The persisted card was
-	 *  consumed; the client should resend the answer as a fresh chat turn. */
+	/** The owning turn is gone. Continue with the structured submission. */
 	expired?: boolean;
-	/** A durable run resumed from the persisted answer rather than a new user turn. */
+	/** A durable run resumed from its persisted answer. */
 	resumed?: boolean;
 	sessionId?: string;
+	cancelledQuestion?: CancelledQuestion;
 }
 
 export async function submitChatQuestion(sessionId: string, turnId: string, questionId: string, result: QuestionnaireResult): Promise<SubmitChatQuestionResponse> {
@@ -97,13 +106,13 @@ export async function submitChatPermission(
 	});
 }
 
-/** Render a questionnaire result as a plain user message. Used when the
- *  original turn no longer exists and the answer must start a fresh turn. */
+/** Render a questionnaire result as a plain user message when the original
+ * turn no longer exists and the answer must start a fresh turn. */
 export function formatQuestionnaireAsPrompt(result: QuestionnaireResult): string {
 	return result.answers
-		.map((a) => {
-			if (a.kind === "multi" && a.selected?.length) return `${a.question}: ${a.selected.join(", ")}`;
-			return `${a.question}: ${a.answer ?? a.selected?.join(", ") ?? ""}`;
+		.map((answer) => {
+			if (answer.kind === "multi" && answer.selected?.length) return `${answer.question}: ${answer.selected.join(", ")}`;
+			return `${answer.question}: ${answer.answer ?? answer.selected?.join(", ") ?? ""}`;
 		})
 		.join("\n");
 }

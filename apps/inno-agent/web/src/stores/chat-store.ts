@@ -1,13 +1,90 @@
 import { EventEmitter } from "./event-emitter.js";
 import { streamChat, abortChat, getChatStatus, streamSessionEvents, submitChatQuestion, submitChatPermission, formatQuestionnaireAsPrompt } from "../api/chat.js";
-import type { ChatImageRef } from "../api/chat.js";
+import type { ChatImageRef, ChatQueueItem } from "../api/chat.js";
+import { ApiError } from "../api/client.js";
+import { stopJobRun } from "../api/jobs.js";
+import { getSession } from "../api/sessions.js";
 import type { ChatAttachments, ChatMessage, ChatStreamEvent, ChatToolRecord, ChatTraceStep, PendingPermission, PendingQuestion, PermissionDecisionKind, QuestionnaireResult, StreamEventEnvelope, StreamSnapshot, WorkspaceFileChange } from "../types/chat.js";
 import { notebookStore } from "./notebook-store.js";
 import { appStore } from "./app-store.js";
 import { workspaceStore, type StreamingWorkspacePreview } from "./workspace-store.js";
 import { applyChatTraceEvent, finalizeTraceSteps, traceStepsFromEvents, traceTerminalState } from "../utils/chat-trace.js";
 import type { JobRunStreamEvent } from "../types/jobs.js";
-import { skillMessageFromContent } from "../react/chat/skill-message-collapse.js";
+import { restoredQuestionPrompt } from "../utils/questionnaire.js";
+import { skillMessageFromContent } from "../utils/skill-message-collapse.js";
+import { isOfficePreviewAsset, officeFileType } from "../utils/office-deliverables.js";
+import {
+	compactToolPayload,
+	delay,
+	extractToolContent,
+	extractToolFilePath,
+	fileToolActionLabel,
+	fileToolExecutionLabel,
+	isFileWritingTool,
+	languageFromPath,
+	mutatesWiki,
+	pickOpenableWorkspaceChange,
+} from "../utils/chat-tool-stream.js";
+
+function valuesStructurallyEqual(a: unknown, b: unknown): boolean {
+	if (Object.is(a, b)) return true;
+	if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+	if (Array.isArray(a) || Array.isArray(b)) {
+		if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+		for (let i = 0; i < a.length; i += 1) {
+			if (!valuesStructurallyEqual(a[i], b[i])) return false;
+		}
+		return true;
+	}
+	const aRecord = a as Record<string, unknown>;
+	const bRecord = b as Record<string, unknown>;
+	const aKeys = Object.keys(aRecord);
+	const bKeys = Object.keys(bRecord);
+	if (aKeys.length !== bKeys.length) return false;
+	for (const key of aKeys) {
+		if (!Object.prototype.hasOwnProperty.call(bRecord, key)) return false;
+		if (!valuesStructurallyEqual(aRecord[key], bRecord[key])) return false;
+	}
+	return true;
+}
+
+/**
+ * Reuse unchanged canonical message object references across end-of-turn
+ * reloads so React.memo on settled history rows stays intact instead of
+ * re-rendering the entire conversation after every reply.
+ */
+function isSettledCanonicalMessage(message: ChatMessage | undefined): message is ChatMessage {
+	return Boolean(message) && !message!.transient && message!.complete !== false;
+}
+
+function mergeCanonicalMessages(previous: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
+	const byEntryId = new Map<string, ChatMessage>();
+	for (const message of previous) {
+		if (isSettledCanonicalMessage(message) && message.entryId) {
+			byEntryId.set(message.entryId, message);
+		}
+	}
+	return incoming.map((message, index) => {
+		const prevAtIndex = previous[index];
+		const candidate = message.entryId
+			? byEntryId.get(message.entryId)
+			: (isSettledCanonicalMessage(prevAtIndex) ? prevAtIndex : undefined);
+		const inheritedRenderKey = candidate?.renderKey
+			?? (prevAtIndex?.renderKey && prevAtIndex.transient && prevAtIndex.role === message.role
+				? prevAtIndex.renderKey
+				: undefined);
+		const normalized: ChatMessage = {
+			...message,
+			...(inheritedRenderKey ? { renderKey: inheritedRenderKey } : {}),
+			complete: true,
+			transient: false,
+		};
+		if (candidate && valuesStructurallyEqual({ ...candidate, complete: true, transient: false }, normalized)) {
+			return candidate;
+		}
+		return normalized;
+	});
+}
 
 function hasAttachmentFiles(attachments?: ChatAttachments): boolean {
 	return Boolean(attachments && (attachments.bindings.some((binding) => binding.files.length > 0) || attachments.loose.length > 0));
@@ -67,12 +144,17 @@ interface ChatStoreEvents {
 }
 
 interface ActiveStreamOwner {
+	resumed?: boolean;
 	sessionId: string;
 	clientRequestId: string;
 	turnId: string | null;
 	generation: number;
 	controller: AbortController;
 	lastAppliedEventId: number;
+	/** Suppress per-event React notifications while catching up through
+	 *  already-buffered historical events on stream resume. */
+	replayUntilEventId?: number;
+	questionReplay?: { messages: ChatMessage[]; timeout: ReturnType<typeof setTimeout> };
 	cancellationRequested: boolean;
 	terminalEvent?: TerminalChatStreamEvent;
 	phase: "submitting" | "streaming" | "cancelling" | "reconnecting" | "reloading_history";
@@ -80,10 +162,29 @@ interface ActiveStreamOwner {
 
 type TerminalChatStreamEvent = Extract<ChatStreamEvent, { type: "done" | "error" | "aborted" }>;
 
+const QUESTION_REPLAY_TIMEOUT_MS = 5_000;
 const RECONNECT_DELAYS_MS = [250, 500, 1_000, 2_000] as const;
 
 /** A stream with no events for this long after a page resume is presumed dead. */
 const STREAM_STALE_AFTER_RESUME_MS = 10_000;
+
+/**
+ * Minimal interface `chat-store` needs from `sessions-store`, registered at
+ * module initialization by `sessions-store.ts` to keep store dependencies acyclic.
+ */
+export interface SessionsStoreBridge {
+	readonly currentSessionId: string | null;
+	readonly sessions?: ReadonlyArray<{ id: string }>;
+	deleteSession?(id: string): Promise<void>;
+	refreshUntilTopic?(sessionId: string): Promise<void>;
+	clearPendingQuestionFlag?(sessionId: string): void;
+}
+
+let sessionsBridge: SessionsStoreBridge | null = null;
+
+export function registerSessionsStoreBridge(bridge: SessionsStoreBridge): void {
+	sessionsBridge = bridge;
+}
 
 export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 	messages: ChatMessage[] = [];
@@ -125,6 +226,31 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 	 *  would resurrect a resolved question. */
 	private optimisticQuestionToolIds = new Set<string>();
 	canReconnect = false;
+	/** Late-bound by sessions-store after both singletons have been constructed. */
+	bindSessionsBridge(bridge: SessionsStoreBridge): void {
+		registerSessionsStoreBridge(bridge);
+	}
+	/** Set when another session's turn is holding the shared queue (either
+	 *  actively streaming while this turn is queued, or parked on a question
+	 *  card awaiting explicit takeover confirmation). */
+	queueBlocker: { sessionId: string; turnId: string; questionPending: boolean } | null = null;
+	/** True when a previously parked blocker has finished on its own (e.g. user
+	 *  answered it and came back), so the pending message can be sent directly. */
+	blockerResolved = false;
+	/** Snapshot of all active turns across sessions, for rendering the queue bar. */
+	chatQueue: ChatQueueItem[] = [];
+	backgroundCompletedSessionIds: ReadonlySet<string> = new Set();
+	private latestCompletedTurns = new Map<string, string>();
+	private seenCompletedTurns = new Map<string, string>();
+	private queueRefreshId = 0;
+	private pendingSendBySession = new Map<string, {
+		prompt: string;
+		images?: ChatImageRef[];
+		sessionId: string;
+		attachments?: ChatAttachments;
+		blocking: { sessionId: string; turnId: string; questionPending: boolean };
+		message: ChatMessage;
+	}>();
 	/** Live manual job run — same trace rendering as a chat turn, but a separate
 	 *  namespace so it never fights (or locks) an active chat stream. */
 	jobStreaming = false;
@@ -136,6 +262,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 	private jobUserMessageId: string | null = null;
 	private wikiInvalidated = false;
 	private streamChangeTimer: ReturnType<typeof setTimeout> | null = null;
+	private suppressStreamEmits = false;
 	private workspacePreviewId: string | null = null;
 	private fileToolPaths = new Map<string, string>();
 	private fileToolArgText = new Map<string, string>();
@@ -152,16 +279,19 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 
 	async send(prompt: string, images?: ChatImageRef[], sessionIdOverride?: string | null, attachments?: ChatAttachments): Promise<void> {
 		if ((!prompt.trim() && !images?.length && !hasAttachmentFiles(attachments)) || this.isSending) return;
-		const { sessionsStore } = await import("./sessions-store.js");
 		const targetSessionId = sessionIdOverride === undefined
-			? sessionsStore.currentSessionId
+			? (sessionsBridge?.currentSessionId ?? null)
 			: sessionIdOverride;
 		if (!targetSessionId || this.isSending) return;
 
 		this.currentSessionContext = targetSessionId;
+		this.queueBlocker = null;
+		this.blockerResolved = false;
+		this.pendingSendBySession.delete(targetSessionId);
 		this.retryInputBySession.set(targetSessionId, { prompt, images, attachments });
 		this.lastUserPrompt = prompt;
 		this.lastImages = images;
+		const clientRequestId = createClientRequestId();
 		this.messages = [...this.messages, {
 			role: "user",
 			content: prompt,
@@ -175,14 +305,13 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 			complete: false,
 		}];
 		this.resetTransientStreamState();
-		this.streamingStartedAt = new Date().toISOString();
 		this.isSending = true;
-		this.setStreamingActivity("正在分析请求");
+		this.setStreamingActivity("等待执行");
 		this.wikiInvalidated = false;
 		const controller = new AbortController();
 		const owner: ActiveStreamOwner = {
 			sessionId: targetSessionId,
-			clientRequestId: createClientRequestId(),
+			clientRequestId,
 			turnId: null,
 			generation: ++this.ownerGeneration,
 			controller,
@@ -195,7 +324,8 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		this.emit("change", undefined);
 
 		try {
-			for await (const envelope of streamChat(prompt, targetSessionId, owner.clientRequestId, controller.signal, images, attachments)) {
+			const stream = streamChat(prompt, targetSessionId, owner.clientRequestId, controller.signal, images, attachments);
+			for await (const envelope of stream) {
 				await this._handleStreamEnvelope(owner, envelope);
 			}
 			if (this.owns(owner) && !owner.terminalEvent) {
@@ -203,6 +333,39 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 			}
 		} catch (err) {
 			if (!this.owns(owner) || owner.controller.signal.aborted || owner.terminalEvent) return;
+			if (err instanceof ApiError && err.status === 409 && err.data?.error === "session_busy") {
+				const blocking = err.data.blocking as { sessionId?: string; turnId?: string; questionPending?: boolean } | undefined;
+				if (blocking?.sessionId && blocking.turnId) {
+					// Keep the user's optimistic message visible in this session and
+					// persist it per-session so navigating away to check/answer the
+					// blocking session and returning does not blank out this chat.
+					const optimisticMsg = this.messages[this.messages.length - 1];
+					const blockerInfo = {
+						sessionId: blocking.sessionId,
+						turnId: blocking.turnId,
+						questionPending: blocking.questionPending === true,
+					};
+					this.activeOwner = null;
+					this.isSending = false;
+					this.canReconnect = false;
+					this.resetTransientStreamState();
+					this.queueBlocker = blockerInfo;
+					this.blockerResolved = false;
+					if (optimisticMsg && optimisticMsg.role === "user") {
+						this.pendingSendBySession.set(targetSessionId, {
+							prompt,
+							images,
+							sessionId: targetSessionId,
+							attachments,
+							blocking: blockerInfo,
+							message: optimisticMsg,
+						});
+					}
+					this.emit("change", undefined);
+					void this.refreshQueue();
+					return;
+				}
+			}
 			const bound = await this.bindOwnerFromStatus(owner);
 			if (!this.owns(owner)) return;
 			if (!bound) {
@@ -239,7 +402,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		const sessionId = this.jobStreamSessionId;
 		this.jobStreamController?.abort();
 		if (sessionId) {
-			void import("../api/jobs.js").then((module) => module.stopJobRun(sessionId).catch(() => {}));
+			void stopJobRun(sessionId).catch(() => {});
 		}
 	}
 
@@ -432,15 +595,154 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 	 * Used when the user navigates to a different session.
 	 */
 	detach(): void {
+		if (this.activeOwner?.questionReplay) clearTimeout(this.activeOwner.questionReplay.timeout);
 		this.activeOwner?.controller.abort();
 		this.activeOwner = null;
 		this.ownerGeneration++;
 		this.isSending = false;
 		this.canReconnect = false;
+		this.queueBlocker = null;
+		this.blockerResolved = false;
 		this.currentSessionContext = null;
 		this.lastUserPrompt = null;
 		this.lastImages = undefined;
 		this.resetTransientStreamState();
+		this.emit("change", undefined);
+	}
+
+	hasPendingBlockedSend(sessionId: string): boolean {
+		return this.pendingSendBySession.has(sessionId);
+	}
+
+	acknowledgeSessionCompletion(sessionId: string, turnId = this.latestCompletedTurns.get(sessionId)): void {
+		if (turnId) this.seenCompletedTurns.set(sessionId, turnId);
+		if (!this.backgroundCompletedSessionIds.has(sessionId)) return;
+		const remaining = new Set(this.backgroundCompletedSessionIds);
+		remaining.delete(sessionId);
+		this.backgroundCompletedSessionIds = remaining;
+		this.emit("change", undefined);
+	}
+
+	async refreshQueue(): Promise<void> {
+		const refreshId = ++this.queueRefreshId;
+		const sessionIds = new Set<string>(this.chatQueue.map((item) => item.sessionId));
+		for (const session of sessionsBridge?.sessions ?? []) sessionIds.add(session.id);
+		if (this.currentSessionContext) sessionIds.add(this.currentSessionContext);
+		if (this.activeOwner) sessionIds.add(this.activeOwner.sessionId);
+		if (sessionsBridge?.currentSessionId) sessionIds.add(sessionsBridge.currentSessionId);
+		if (this.queueBlocker) sessionIds.add(this.queueBlocker.sessionId);
+		const snapshots = await Promise.all([...sessionIds].map(async (sessionId) => {
+			try {
+				return (await getChatStatus(sessionId)).stream;
+			} catch {
+				return undefined;
+			}
+		}));
+		if (refreshId !== this.queueRefreshId) return;
+		const active: ChatQueueItem[] = snapshots.flatMap((stream) => stream && (stream.status === "queued" || stream.status === "running")
+			? [{
+				sessionId: stream.sessionId,
+				turnId: stream.turnId,
+				status: stream.status,
+				questionPending: Boolean(stream.pendingQuestion),
+				promptPreview: stream.inputSnapshot.prompt.slice(0, 160),
+				createdAt: stream.createdAt,
+			}]
+			: []).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+		const queueChanged = active.length !== this.chatQueue.length || active.some((item, index) => {
+			const previous = this.chatQueue[index];
+			return item.sessionId !== previous?.sessionId || item.turnId !== previous?.turnId || item.status !== previous?.status
+				|| item.questionPending !== previous?.questionPending || item.promptPreview !== previous?.promptPreview || item.createdAt !== previous?.createdAt;
+		});
+		if (queueChanged) this.chatQueue = active;
+		const blockerResolved = Boolean(this.queueBlocker && this.currentSessionContext && this.pendingSendBySession.has(this.currentSessionContext)
+			&& !active.some((item) => item.turnId === this.queueBlocker?.turnId));
+		const blockerChanged = blockerResolved !== this.blockerResolved;
+		this.blockerResolved = blockerResolved;
+
+		const completedTurns = snapshots.flatMap((stream) => stream?.status === "completed"
+			? [{ sessionId: stream.sessionId, turnId: stream.turnId }]
+			: []);
+		this.latestCompletedTurns = new Map(completedTurns.map(({ sessionId, turnId }) => [sessionId, turnId]));
+		const completed = new Set(this.backgroundCompletedSessionIds);
+		for (const { sessionId } of active) completed.delete(sessionId);
+		for (const [sessionId, turnId] of this.latestCompletedTurns) {
+			if (sessionId === sessionsBridge?.currentSessionId) this.seenCompletedTurns.set(sessionId, turnId);
+			if (this.seenCompletedTurns.get(sessionId) === turnId) completed.delete(sessionId);
+			else completed.add(sessionId);
+		}
+		const completionChanged = completed.size !== this.backgroundCompletedSessionIds.size
+			|| [...completed].some((id) => !this.backgroundCompletedSessionIds.has(id));
+		this.backgroundCompletedSessionIds = completed;
+		if (queueChanged || blockerChanged || completionChanged) this.emit("change", undefined);
+	}
+
+	async takeoverQueueBlocker(): Promise<void> {
+		const blocker = this.queueBlocker;
+		const sessionId = this.currentSessionContext;
+		const pending = sessionId ? this.pendingSendBySession.get(sessionId) : undefined;
+		if (!blocker && !pending) return;
+		const shouldAbortBlocker = Boolean(blocker) && !this.blockerResolved;
+		this.queueBlocker = null;
+		this.blockerResolved = false;
+		if (sessionId) this.pendingSendBySession.delete(sessionId);
+		if (pending) {
+			// Remove the held optimistic bubble before send() appends a fresh one.
+			const last = this.messages[this.messages.length - 1];
+			if (last === pending.message || (last?.role === "user" && last.transient && last.content === pending.prompt)) {
+				this.messages = this.messages.slice(0, -1);
+			}
+		}
+		this.emit("change", undefined);
+		if (shouldAbortBlocker && blocker) {
+			try {
+				await abortChat(blocker.sessionId, blocker.turnId);
+				for (let attempt = 0; attempt < 12; attempt++) {
+					const status = await getChatStatus(blocker.sessionId).catch(() => null);
+					const state = status?.stream?.status;
+					if (!state || !["queued", "running"].includes(state)) break;
+					await delay(250);
+				}
+			} catch {
+				// The blocking turn may have already ended.
+			}
+		}
+		if (pending && this.currentSessionContext === pending.sessionId) {
+			await this.send(pending.prompt, pending.images, pending.sessionId, pending.attachments);
+		} else {
+			void this.refreshQueue();
+		}
+	}
+
+	cancelPendingBlockedSend(): void {
+		const sessionId = this.currentSessionContext;
+		const pending = sessionId ? this.pendingSendBySession.get(sessionId) : undefined;
+		if (sessionId) this.pendingSendBySession.delete(sessionId);
+		if (pending) {
+			const last = this.messages[this.messages.length - 1];
+			if (last === pending.message || (last?.role === "user" && last.transient && last.content === pending.prompt)) {
+				this.messages = this.messages.slice(0, -1);
+			}
+		}
+		this.queueBlocker = null;
+		this.blockerResolved = false;
+		const isEmptyDraftSession = Boolean(sessionId && this.messages.length === 0);
+		this.emit("change", undefined);
+		// If this was a freshly created empty session whose only message was
+		// cancelled before sending, remove the empty session and return to welcome.
+		if (isEmptyDraftSession && sessionId) {
+			void sessionsBridge?.deleteSession?.(sessionId).catch(() => {});
+		}
+	}
+
+	dismissQueueBlocker(): void {
+		const sessionId = this.currentSessionContext;
+		if (sessionId && this.pendingSendBySession.has(sessionId)) {
+			this.cancelPendingBlockedSend();
+			return;
+		}
+		this.queueBlocker = null;
+		this.blockerResolved = false;
 		this.emit("change", undefined);
 	}
 
@@ -462,11 +764,19 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		}
 	}
 
+	get isResumedStream(): boolean {
+		return this.activeOwner?.resumed === true;
+	}
+
+	get isRestoringQuestionTurn(): boolean {
+		return Boolean(this.activeOwner?.questionReplay);
+	}
+
 	/**
 	 * Reconnect to an in-progress session's backend event stream.
 	 * Replays history and continues receiving live events.
 	 */
-	async resumeStream(sessionId: string, snapshot?: StreamSnapshot): Promise<void> {
+	async resumeStream(sessionId: string, snapshot?: StreamSnapshot, historyMessages?: ChatMessage[]): Promise<void> {
 		if (this.isSending) return;
 		const stream = snapshot ?? (await getChatStatus(sessionId)).stream;
 		if (!stream || !["queued", "running"].includes(stream.status)) return;
@@ -475,25 +785,29 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 			this.emit("change", undefined);
 			return;
 		}
+		const history = historyMessages ? this.withTraceMessages(historyMessages) : this.messages;
+		if (historyMessages) this.isLoadingHistory = false;
 		this.currentSessionContext = sessionId;
 		this.resetTransientStreamState();
-		this.streamingStartedAt = stream.startedAt ?? stream.createdAt;
+		this.streamingStartedAt = stream.status === "running" ? stream.startedAt ?? new Date().toISOString() : null;
 		this.isSending = true;
-		this.streamingActivity = "正在恢复生成";
+		this.streamingActivity = stream.status === "queued" ? "等待执行" : "正在恢复生成";
 		const controller = new AbortController();
 		const owner: ActiveStreamOwner = {
+			resumed: true,
 			sessionId,
 			clientRequestId: stream.clientRequestId,
 			turnId: stream.turnId,
 			generation: ++this.ownerGeneration,
 			controller,
 			lastAppliedEventId: 0,
+			replayUntilEventId: stream.lastEventId > 0 ? stream.lastEventId : undefined,
 			cancellationRequested: stream.cancelRequested,
 			phase: "reconnecting",
 		};
 		this.activeOwner = owner;
-		this.messages = [
-			...this.messages.slice(0, stream.baselineMessageCount),
+		const resumedMessages: ChatMessage[] = [
+			...history.slice(0, stream.baselineMessageCount),
 			{
 				role: "user",
 				content: stream.inputSnapshot.prompt,
@@ -503,10 +817,29 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 					.map((image) => ({ previewUrl: image.previewUrl!, mimeType: image.mimeType })),
 				attachments: stream.inputSnapshot.attachments,
 				turnId: stream.turnId,
+				// Preserve a stable renderKey across the resumed-transient -> canonical
+				// history handoff so React keeps the existing user bubble mounted instead
+				// of remounting and replaying its entry animation on `done`.
+				renderKey: stream.clientRequestId ? `client:${stream.clientRequestId}` : `turn:${stream.turnId}`,
 				transient: true,
 				complete: false,
 			},
 		];
+		// The status snapshot can already be parked on a question. Publishing
+		// its prompt before replay mounts a processing row, then shifts the
+		// viewport again when the trace and questionnaire arrive.
+		if (stream.pendingQuestion && !this.answeredQuestionIds.has(stream.pendingQuestion.questionId) && owner.replayUntilEventId) {
+			owner.questionReplay = {
+				messages: resumedMessages,
+				timeout: setTimeout(() => {
+					if (!this.owns(owner)) return;
+					this.publishResumedQuestionTurn(owner);
+					this.flushStreamChange();
+				}, QUESTION_REPLAY_TIMEOUT_MS),
+			};
+		} else {
+			this.messages = resumedMessages;
+		}
 		this.emit("change", undefined);
 
 		try {
@@ -519,6 +852,12 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		} catch (err) {
 			if (this.owns(owner) && !controller.signal.aborted && !owner.terminalEvent) {
 				await this.reconnectOwner(owner, err);
+			}
+		} finally {
+			if (this.owns(owner) && owner.replayUntilEventId) {
+				owner.replayUntilEventId = undefined;
+				this.publishResumedQuestionTurn(owner);
+				this.flushStreamChange();
 			}
 		}
 	}
@@ -617,6 +956,14 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		this.failRecovery(owner, lastError, "实时连接恢复失败，请重新连接");
 	}
 
+	private publishResumedQuestionTurn(owner: ActiveStreamOwner): void {
+		const replay = owner.questionReplay;
+		if (!replay) return;
+		clearTimeout(replay.timeout);
+		owner.questionReplay = undefined;
+		this.messages = replay.messages;
+	}
+
 	private async _handleStreamEnvelope(owner: ActiveStreamOwner, envelope: StreamEventEnvelope): Promise<void> {
 		if (!this.owns(owner) || envelope.sessionId !== owner.sessionId || envelope.clientRequestId !== owner.clientRequestId) return;
 		this.lastStreamActivityAt = Date.now();
@@ -624,8 +971,24 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		if (owner.turnId !== envelope.turnId || envelope.eventId <= owner.lastAppliedEventId) return;
 		owner.lastAppliedEventId = envelope.eventId;
 		if (envelope.event.type === "stream_state" && envelope.event.status === "running") owner.phase = "streaming";
-		this._handleStreamEvent(envelope.event, owner, envelope.occurredAt);
-		if (!["done", "error", "aborted"].includes(envelope.event.type)) return;
+		const isTerminal = ["done", "error", "aborted"].includes(envelope.event.type);
+		const isReplaying = Boolean(owner.replayUntilEventId && envelope.eventId <= owner.replayUntilEventId && !isTerminal);
+		const caughtUp = Boolean(owner.replayUntilEventId && (envelope.eventId >= owner.replayUntilEventId || isTerminal));
+		this.suppressStreamEmits = isReplaying;
+		try {
+			this._handleStreamEvent(envelope.event, owner, envelope.occurredAt);
+		} finally {
+			this.suppressStreamEmits = false;
+		}
+		if (caughtUp) {
+			owner.replayUntilEventId = undefined;
+			this.publishResumedQuestionTurn(owner);
+			if (!isTerminal) {
+				this.flushStreamChange();
+				void this.refreshQueue();
+			}
+		}
+		if (!isTerminal) return;
 		await this.handleTerminal(owner, envelope.event as TerminalChatStreamEvent);
 	}
 
@@ -645,7 +1008,6 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 	}
 
 	private async reloadCanonicalHistory(owner: ActiveStreamOwner, finalMessageCount?: number, finalRevision?: string): Promise<boolean> {
-		const { getSession } = await import("../api/sessions.js");
 		for (let attempt = 0; attempt < RECONNECT_DELAYS_MS.length; attempt++) {
 			try {
 				const session = await getSession(owner.sessionId);
@@ -680,7 +1042,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 							};
 						}
 					}
-					this.messages = history.map((message) => ({ ...message, complete: true, transient: false }));
+					this.messages = mergeCanonicalMessages(this.messages, history);
 					this.emit("change", undefined);
 					return true;
 				}
@@ -757,6 +1119,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 
 	private failRecovery(owner: ActiveStreamOwner, error: unknown, prefix: string): void {
 		if (!this.owns(owner)) return;
+		this.publishResumedQuestionTurn(owner);
 		this.canReconnect = true;
 		const detail = error instanceof Error ? error.message : String(error);
 		this.streamingError = detail && detail !== prefix ? `${prefix}：${detail}` : prefix;
@@ -769,26 +1132,46 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		this.activeOwner = null;
 		this.isSending = false;
 		this.canReconnect = false;
+		this.chatQueue = this.chatQueue.filter((item) =>
+			item.turnId !== owner.turnId && item.sessionId !== owner.sessionId,
+		);
 		this.resetTransientStreamState();
 		const shouldRefreshWiki = this.wikiInvalidated;
 		this.wikiInvalidated = false;
 		this.emit("change", undefined);
 		if (shouldRefreshWiki) void notebookStore.loadAll();
-		void import("./sessions-store.js").then((module) => module.sessionsStore.refreshUntilTopic(owner.sessionId));
+		void sessionsBridge?.refreshUntilTopic?.(owner.sessionId);
+		void this.refreshQueue();
 	}
 
 	private _handleStreamEvent(event: ChatStreamEvent, owner: ActiveStreamOwner, occurredAt?: string) {
 		this.streamingTrace = applyChatTraceEvent(this.streamingTrace, event, occurredAt);
-		if (event.type === "stream_state" && event.status === "running" && occurredAt) {
-			this.streamingStartedAt = occurredAt;
+		if (event.type === "stream_state" && event.status === "running") {
+			// The queue wait is outside the turn's elapsed processing time.
+			this.streamingStartedAt = occurredAt ?? this.streamingStartedAt ?? new Date().toISOString();
 		}
 		if (["done", "error", "aborted"].includes(event.type)) {
+			if (event.type === "done" && owner.turnId) this.seenCompletedTurns.set(owner.sessionId, owner.turnId);
 			this.streamingFinishedAt = occurredAt ?? new Date().toISOString();
+			this.chatQueue = this.chatQueue.filter((item) =>
+				item.turnId !== owner.turnId && item.sessionId !== owner.sessionId,
+			);
+			void this.refreshQueue();
 		}
 		switch (event.type) {
 			case "stream_state":
+				if (event.status === "queued" && event.blocking) {
+					this.queueBlocker = event.blocking;
+					this.blockerResolved = false;
+				} else if (event.status === "running") {
+					this.queueBlocker = null;
+					this.blockerResolved = false;
+				}
 				this.setStreamingActivity(event.status === "queued" ? "等待执行" : "正在分析请求");
-				this.emit("change", undefined);
+				if (!this.suppressStreamEmits) {
+					this.emitStreamChange();
+					void this.refreshQueue();
+				}
 				break;
 			case "text_delta":
 				this.streamingText += event.delta;
@@ -827,7 +1210,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 					args: event.toolName === "ask_user_question" ? event.args : compactToolPayload(event.args),
 					contentOffset: this.streamingText.length,
 				}];
-					this.emit("change", undefined);
+					this.emitStreamChange();
 					break;
 			case "tool_update": {
 				if (event.args !== undefined) {
@@ -868,7 +1251,14 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 							toolName: event.toolName,
 							args: undefined,
 						}),
-						result: event.toolName === "ask_user_question" ? event.result : compactToolPayload(event.result),
+						// Preserve full result for ask_user_question (nested options) and todo
+						// (full task-list snapshots). Generic compactToolPayload truncates arrays
+						// beyond 24 items by appending a string marker and folds depth>=4 fields
+						// like blockedBy, which causes TodoWidget's parseTasks to reject the
+						// entire snapshot and stall live progress updates.
+						result: event.toolName === "ask_user_question" || event.toolName === "todo"
+							? event.result
+							: compactToolPayload(event.result),
 						isError: event.isError,
 					},
 				];
@@ -878,7 +1268,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 				if (mutatesWiki(event.toolName)) {
 					this.wikiInvalidated = true;
 				}
-				this.emit("change", undefined);
+				this.emitStreamChange();
 				break;
 			case "workspace_change":
 				this.handleWorkspaceChange(event, owner);
@@ -891,7 +1281,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 				this.streamingError = this.streamingError
 					? `${this.streamingError}\n${event.message}`
 					: event.message;
-				this.emit("change", undefined);
+				this.emitStreamChange();
 				if (this.workspacePreviewId) workspaceStore.finishStreamingPreview(this.workspacePreviewId, "error");
 				break;
 			case "question":
@@ -905,11 +1295,11 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 					sessionId: owner.sessionId,
 					turnId: owner.turnId ?? undefined,
 				};
-				this.emit("change", undefined);
+				this.emitStreamChange();
 				break;
 			case "question_resolved":
 				if (this.pendingQuestion?.questionId === event.questionId) this.pendingQuestion = null;
-				this.emit("change", undefined);
+				this.emitStreamChange();
 				break;
 			case "permission_request":
 				// Skip replays of asks the user already decided (the backend may
@@ -930,11 +1320,11 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 					sessionId: owner.sessionId,
 					turnId: owner.turnId ?? undefined,
 				};
-				this.emit("change", undefined);
+				this.emitStreamChange();
 				break;
 			case "permission_resolved":
 				if (this.pendingPermission?.requestId === event.requestId) this.pendingPermission = null;
-				this.emit("change", undefined);
+				this.emitStreamChange();
 				break;
 			case "done":
 				this.flushStreamChange();
@@ -942,11 +1332,11 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 				if (event.fullText) {
 					this.streamingText = event.fullText;
 				}
-				this.emit("change", undefined);
+				this.emitStreamChange();
 				break;
 			case "aborted":
 				this.streamingError = event.message ?? "Stopped by user";
-				this.emit("change", undefined);
+				this.emitStreamChange();
 				break;
 			default:
 				// Trace-only events (system_event, skill_loaded, skill_invoked,
@@ -959,12 +1349,17 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		}
 	}
 
+	private emitStreamChange(): void {
+		if (!this.suppressStreamEmits) this.emit("change", undefined);
+	}
+
 	private scheduleStreamChange(): void {
-		if (this.streamChangeTimer) return;
+		if (this.suppressStreamEmits || this.streamChangeTimer) return;
 		this.streamChangeTimer = setTimeout(() => this.flushStreamChange(), STREAM_CHANGE_INTERVAL_MS);
 	}
 
 	private flushStreamChange(): void {
+		if (this.suppressStreamEmits) return;
 		if (this.streamChangeTimer) {
 			clearTimeout(this.streamChangeTimer);
 			this.streamChangeTimer = null;
@@ -1029,6 +1424,9 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		const filePath = extractToolFilePath(args) ?? extractToolFilePath(rawArgsText);
 		if (filePath) this.fileToolPaths.set(toolCallId, filePath);
 		const resolvedPath = this.fileToolPaths.get(toolCallId);
+		// Office writes used to steal focus before completion (and render output
+		// opened a second PDF tab). Deliver them as chat cards after the turn.
+		if (resolvedPath && (officeFileType(resolvedPath) || isOfficePreviewAsset(resolvedPath))) return;
 		const content = extractToolContent(args) ?? extractToolContent(rawArgsText);
 		if (!resolvedPath && content === undefined) return;
 		const hasContent = typeof content === "string" && content.length > 0;
@@ -1070,6 +1468,11 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		this.flushPreviewChange();
 		const rawArgsText = this.fileToolArgText.get(toolCallId);
 		const filePath = this.fileToolPaths.get(toolCallId) ?? extractToolFilePath(result) ?? extractToolFilePath(rawArgsText);
+		if (filePath && (officeFileType(filePath) || isOfficePreviewAsset(filePath))) {
+			this.fileToolArgText.delete(toolCallId);
+			this.fileToolPaths.delete(toolCallId);
+			return;
+		}
 		if (!filePath && this.workspacePreviewId !== `tool-${toolCallId}`) return;
 		const previewId = `tool-${toolCallId}`;
 		const isActivePreview = this.workspacePreviewId === previewId;
@@ -1091,8 +1494,10 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		if (!event.changes.length || (event.toolCallId && this.completedFileToolIds.has(event.toolCallId))) return;
 		const eventPreviewId = event.toolCallId ? `tool-${event.toolCallId}` : null;
 		const previewId = eventPreviewId && this.workspacePreviewId === eventPreviewId ? eventPreviewId : null;
-		const target = pickOpenableWorkspaceChange(event.changes);
-		this.setStreamingActivity("正在刷新文件预览", target?.path ?? "");
+		const quietOfficeChange = event.toolName?.startsWith("office_") === true;
+		const target = quietOfficeChange ? undefined : pickOpenableWorkspaceChange(event.changes.filter((change) =>
+			!officeFileType(change.path) && !isOfficePreviewAsset(change.path)));
+		this.setStreamingActivity(target ? "正在刷新文件预览" : "正在更新文件列表", target?.path ?? "");
 		if (previewId) workspaceStore.finishStreamingPreview(previewId, "done");
 		if (previewId) {
 			this.streamingTarget = "chat";
@@ -1141,20 +1546,22 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 
 	async submitQuestionResponse(questionId: string, result: QuestionnaireResult): Promise<void> {
 		const pending = this.pendingQuestion;
-		if (pending?.questionId !== questionId) return;
+		if (pending?.questionId !== questionId || this.answeredQuestionIds.has(questionId)) return;
 		// Live cards take the scope from the active stream owner; restored cards
 		// (persisted across a restart) carry their own stale scope — the backend
-		// detects the dead turn and asks us to resend the answer as a new turn.
+		// detects the dead turn and allows a continuation with the saved card.
 		const sessionId = this.activeOwner?.sessionId ?? pending.sessionId;
 		const turnId = this.activeOwner?.turnId ?? pending.turnId;
 		if (!sessionId || !turnId) return;
 		this.answeredQuestionIds.add(questionId);
 		const activeQuestionTool = this.activeTools.find((tool) => tool.toolName === "ask_user_question");
 		const optimisticToolCallId = !result.cancelled ? activeQuestionTool?.toolCallId : undefined;
+		const restored = !this.activeOwner && pending.sessionId === sessionId && !activeQuestionTool;
 		// Swap the editable card for a complete read-only card immediately. The
 		// eventual tool_end event reuses this record and replaces only its result,
 		// so subsequent streamed text grows below it without changing the card.
-		this.pendingQuestion = null;
+		// Keep a restored card mounted until the server accepts its answer.
+		if (!restored) this.pendingQuestion = null;
 		if (activeQuestionTool && !result.cancelled) {
 			this.optimisticQuestionToolIds.add(activeQuestionTool.toolCallId);
 			this.activeTools = this.activeTools.filter((tool) => tool.toolCallId !== activeQuestionTool.toolCallId);
@@ -1180,23 +1587,38 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 			} else if (response.resumed && pending.restored && !this.activeOwner) {
 				// A durable run resumed from its persisted answer. No SSE remains
 				// after a process restart, so reload the now-committed history.
+				if (this.pendingQuestion?.questionId === questionId) {
+					this.pendingQuestion = null;
+					this.emit("change", undefined);
+				}
 				const { sessionsStore } = await import("./sessions-store.js");
 				await sessionsStore.openSession(sessionId, { historyMode: "none" });
 			}
 		} catch (err) {
+			if (restored && this.pendingQuestion?.questionId !== questionId) {
+				this.answeredQuestionIds.delete(questionId);
+				return;
+			}
 			if (!this.activeOwner || this.owns(this.activeOwner)) {
-				// Roll back only while the optimistic card is still ours. If
-				// tool_end already arrived, the server consumed the answer
-				// despite the failed POST — keep the completed card and only
-				// surface the error instead of resurrecting the question.
+				// If the server reports 404, the question turn already ended or
+				// was aborted — do not resurrect the dead card on screen.
+				const isExpiredOnServer = err instanceof ApiError && err.status === 404;
+				if (restored && this.pendingQuestion?.questionId === questionId) {
+					if (isExpiredOnServer) this.pendingQuestion = null;
+					else this.answeredQuestionIds.delete(questionId);
+				}
 				if (optimisticToolCallId && this.optimisticQuestionToolIds.has(optimisticToolCallId)) {
 					this.optimisticQuestionToolIds.delete(optimisticToolCallId);
-					this.completedTools = this.completedTools.filter((tool) => tool.toolCallId !== optimisticToolCallId);
-					if (activeQuestionTool) this.activeTools = [...this.activeTools, activeQuestionTool];
-					this.pendingQuestion = pending;
-					this.answeredQuestionIds.delete(questionId);
+					if (!isExpiredOnServer) {
+						this.completedTools = this.completedTools.filter((tool) => tool.toolCallId !== optimisticToolCallId);
+						if (activeQuestionTool) this.activeTools = [...this.activeTools, activeQuestionTool];
+						this.pendingQuestion = pending;
+						this.answeredQuestionIds.delete(questionId);
+					}
 				}
-				this.streamingError = err instanceof Error ? err.message : "提交回答失败";
+				this.streamingError = isExpiredOnServer
+					? "该提问已失效或已被中止"
+					: (err instanceof Error ? err.message : "提交回答失败");
 				this.emit("change", undefined);
 			}
 		}
@@ -1240,10 +1662,14 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 
 	loadHistory(messages: ChatMessage[], sessionId?: string) {
 		this.isLoadingHistory = false;
-		this.messages = this.withTraceMessages(messages);
+		const baseMessages = this.withTraceMessages(messages);
+		const pendingBlocked = sessionId ? this.pendingSendBySession.get(sessionId) : undefined;
+		this.messages = pendingBlocked ? [...baseMessages, pendingBlocked.message] : baseMessages;
 		this.isSending = false;
 		this.canReconnect = false;
 		this.currentSessionContext = sessionId ?? null;
+		this.queueBlocker = pendingBlocked ? pendingBlocked.blocking : null;
+		this.blockerResolved = false;
 		const retryInput = sessionId ? this.retryInputBySession.get(sessionId) : undefined;
 		if (retryInput) {
 			this.lastUserPrompt = retryInput.prompt;
@@ -1260,6 +1686,7 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 		}
 		this.resetTransientStreamState();
 		this.emit("change", undefined);
+		if (sessionId) void this.refreshQueue();
 	}
 
 	/**
@@ -1311,26 +1738,6 @@ export class ChatStoreImpl extends EventEmitter<ChatStoreEvents> {
 
 export const chatStore = new ChatStoreImpl();
 
-function delay(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/**
- * Tools that modify the L2 wiki/graph. When any of these complete during a
- * chat turn we trigger a refresh of the Wiki list and the knowledge graph
- * so the workspace tabs reflect agent-side writes in real time.
- */
-function mutatesWiki(toolName: string): boolean {
-	return toolName === "l2_archive" || toolName === "l2_link_pages" || toolName.startsWith("wiki_");
-}
-
-const FILE_EXTENSIONS = [
-	"ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "md", "markdown", "html", "htm",
-	"css", "scss", "less", "json", "jsonl", "yaml", "yml", "toml", "sh", "bash",
-	"zsh", "sql", "txt", "xml", "svg", "java", "go", "rs", "cpp", "c", "h",
-].join("|");
-const FILE_PATH_RE = new RegExp(`(?:^|[\\s"'\\\`“”‘’（(])((?:[\\w.-]+\\/)*[\\w.-]+\\.(${FILE_EXTENSIONS}))(?:$|[\\s"'\\\`“”‘’）),，。:：])`, "i");
-
 async function revealWorkspacePreview(): Promise<void> {
 	appStore.setRightPanelTab("preview");
 	if (appStore.workspaceWidth < 560) appStore.setWorkspaceWidth(640);
@@ -1339,248 +1746,20 @@ async function revealWorkspacePreview(): Promise<void> {
 	}
 }
 
-function isFileWritingTool(toolName: string): boolean {
-	const name = toolName.toLowerCase();
-	if (["write", "edit", "patch", "apply_patch", "create_practice_lab"].includes(name)) return true;
-	const tokens = name.split(/[^a-z0-9]+/).filter(Boolean);
-	const hasFileTarget = tokens.some((token) => token === "file" || token === "files" || token === "workspace");
-	const hasWriteAction = tokens.some((token) => [
-		"write", "edit", "patch", "save", "create", "upload", "rename", "move", "delete", "remove",
-	].includes(token));
-	return hasFileTarget && hasWriteAction;
-}
-
-function fileToolActionLabel(toolName: string): string {
-	const name = toolName.toLowerCase();
-	if (name.includes("edit") || name.includes("patch")) return "正在修改";
-	if (name.includes("rename") || name.includes("move")) return "正在移动";
-	if (name.includes("delete") || name.includes("remove")) return "正在删除";
-	if (name.includes("upload")) return "正在上传";
-	return "正在写入";
-}
-
-function fileToolExecutionLabel(toolName: string): string {
-	const name = toolName.toLowerCase();
-	if (name.includes("edit") || name.includes("patch")) return "正在应用修改";
-	if (name.includes("rename") || name.includes("move")) return "正在移动文件";
-	if (name.includes("delete") || name.includes("remove")) return "正在删除文件";
-	if (name.includes("upload")) return "正在上传文件";
-	return "正在写入磁盘";
-}
-
-function extractToolFilePath(args: unknown): string | undefined {
-	return extractPathFromValue(args, new WeakSet<object>(), 0);
-}
-
-function extractToolContent(args: unknown): string | undefined {
-	if (typeof args === "string") {
-		const parsed = parseJsonObject(args);
-		if (parsed) return extractToolContent(parsed);
-		return extractPartialJsonStringField(args, ["content", "text", "new_content", "file_content", "body", "newText"]);
-	}
-	if (!args || typeof args !== "object") return undefined;
-	const record = args as Record<string, unknown>;
-	for (const key of ["content", "text", "new_content", "file_content", "body"]) {
-		if (typeof record[key] === "string") return record[key];
-	}
-	if (Array.isArray(record.files)) {
-		const entries = record.files.filter((file): file is Record<string, unknown> => Boolean(file) && typeof file === "object");
-		const mainFile = typeof record.mainFile === "string" ? record.mainFile : undefined;
-		const selected = entries.find((file) => mainFile && file.path === mainFile) ?? entries[0];
-		if (selected && typeof selected.content === "string") return selected.content;
-	}
-	const editPreview = extractEditPreview(record);
-	if (editPreview) return editPreview;
-	return undefined;
-}
-
-function extractPathFromValue(value: unknown, seen: WeakSet<object>, depth: number, keyHint = ""): string | undefined {
-	if (depth > 5 || value == null) return undefined;
-	if (typeof value === "string") return extractPathFromString(value, keyHint);
-	if (typeof value !== "object") return undefined;
-	if (seen.has(value)) return undefined;
-	seen.add(value);
-	if (Array.isArray(value)) {
-		for (const child of value) {
-			const path = extractPathFromValue(child, seen, depth + 1, keyHint);
-			if (path) return path;
-		}
-		return undefined;
-	}
-	const record = value as Record<string, unknown>;
-	const priorityKeys = [
-		"targetPath", "target_path", "newPath", "new_path", "outputPath", "output_path",
-		"file_path", "filePath", "path", "filename", "fileName", "mainFile",
-		"destination", "dest", "to", "sourcePath", "source_path", "oldPath", "old_path",
-	];
-	for (const key of priorityKeys) {
-		const child = record[key];
-		if (typeof child === "string") {
-			const path = cleanPathString(child);
-			if (path) return path;
-		}
-	}
-	for (const [key, child] of Object.entries(record)) {
-		const path = extractPathFromValue(child, seen, depth + 1, key);
-		if (path) return path;
-	}
-	return undefined;
-}
-
-function extractPathFromString(value: string, keyHint: string): string | undefined {
-	const trimmed = value.trim();
-	if (!trimmed || /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return undefined;
-	const partialPath = extractPartialJsonStringField(trimmed, [
-		"targetPath", "target_path", "newPath", "new_path", "outputPath", "output_path",
-		"file_path", "filePath", "path", "filename", "fileName", "mainFile",
-	]);
-	if (partialPath) return cleanPathString(partialPath);
-	const keyLooksPathLike = /(path|file|filename|destination|source|target|main)/i.test(keyHint);
-	if (keyLooksPathLike) return cleanPathString(trimmed);
-	if (trimmed.length > 320 || trimmed.includes("\n")) return undefined;
-	const match = trimmed.match(FILE_PATH_RE);
-	return match?.[1] ? cleanPathString(match[1]) : undefined;
-}
-
-function cleanPathString(value: string): string | undefined {
-	const path = value.trim().replace(/^[`"']|[`"']$/g, "");
-	if (!path || path.length > 500 || path.includes("\n")) return undefined;
-	if (/^[a-z][a-z0-9+.-]*:\/\//i.test(path)) return undefined;
-	return path;
-}
-
-function parseJsonObject(value: string): Record<string, unknown> | undefined {
-	try {
-		const parsed = JSON.parse(value);
-		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-			? parsed as Record<string, unknown>
-			: undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-function extractPartialJsonStringField(source: string, fieldNames: string[]): string | undefined {
-	for (const fieldName of fieldNames) {
-		const pattern = new RegExp(`"${escapeRegExp(fieldName)}"\\s*:\\s*"`, "i");
-		const match = pattern.exec(source);
-		if (!match) continue;
-		const start = match.index + match[0].length;
-		const decoded = decodeJsonStringFragment(readJsonStringFragment(source, start));
-		if (decoded !== undefined) return decoded;
-	}
-	return undefined;
-}
-
-function readJsonStringFragment(source: string, start: number): string {
-	let result = "";
-	let escaped = false;
-	for (let i = start; i < source.length; i += 1) {
-		const char = source[i];
-		if (escaped) {
-			result += char;
-			escaped = false;
-			continue;
-		}
-		if (char === "\\") {
-			result += char;
-			escaped = true;
-			continue;
-		}
-		if (char === "\"") break;
-		result += char;
-	}
-	return result;
-}
-
-function decodeJsonStringFragment(raw: string): string | undefined {
-	if (!raw) return undefined;
-	const fragment = raw.endsWith("\\") ? raw.slice(0, -1) : raw;
-	try {
-		return JSON.parse(`"${fragment}"`) as string;
-	} catch {
-		return fragment
-			.replace(/\\n/g, "\n")
-			.replace(/\\r/g, "\r")
-			.replace(/\\t/g, "\t")
-			.replace(/\\"/g, "\"")
-			.replace(/\\\\/g, "\\");
-	}
-}
-
-function extractEditPreview(record: Record<string, unknown>): string | undefined {
-	const edits = record.edits;
-	if (!Array.isArray(edits)) return undefined;
-	const snippets = edits
-		.map((edit) => edit && typeof edit === "object" ? (edit as Record<string, unknown>).newText : undefined)
-		.filter((value): value is string => typeof value === "string" && value.length > 0);
-	if (!snippets.length) return undefined;
-	return snippets.join("\n\n");
-}
-
-function escapeRegExp(value: string): string {
-	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function pickOpenableWorkspaceChange(changes: WorkspaceFileChange[]): WorkspaceFileChange | undefined {
-	return changes.find((change) => change.change === "created")
-		?? changes.find((change) => change.change === "modified")
-		?? changes.find((change) => change.change !== "deleted");
-}
-
 async function openChangedWorkspacePath(filePath?: string, previewId?: string, isCurrent: () => boolean = () => true): Promise<void> {
 	try {
 		if (!isCurrent()) return;
-		await revealWorkspacePreview();
+		const workspaceId = workspaceStore.activeWorkspaceId;
+		if (filePath) await revealWorkspacePreview();
+		if (!isCurrent() || workspaceStore.activeWorkspaceId !== workspaceId) return;
 		if (previewId) workspaceStore.clearStreamingPreview(previewId);
-		await workspaceStore.loadTree(isCurrent);
-		if (!isCurrent()) return;
+		await Promise.all([
+			workspaceStore.loadTree(() => workspaceStore.activeWorkspaceId === workspaceId),
+			workspaceStore.loadActivity(),
+		]);
+		if (!isCurrent() || workspaceStore.activeWorkspaceId !== workspaceId) return;
 		if (filePath) await workspaceStore.selectFile(filePath, isCurrent);
 	} catch {
 		if (previewId && isCurrent()) workspaceStore.finishStreamingPreview(previewId, "error");
 	}
-}
-
-function compactToolPayload(value: unknown): unknown {
-	return compactValue(value, new WeakSet<object>(), 0);
-}
-
-function compactValue(value: unknown, seen: WeakSet<object>, depth: number): unknown {
-	if (typeof value === "string") {
-		if (value.length <= 1600) return value;
-		return `${value.slice(0, 1600)}\n\n[已省略 ${value.length - 1600} 个字符]`;
-	}
-	if (value == null || typeof value !== "object") return value;
-	if (seen.has(value)) return "[循环引用]";
-	seen.add(value);
-	if (depth >= 4) return "[内容层级较深，已折叠]";
-	if (Array.isArray(value)) {
-		const items = value.slice(0, 24).map((item) => compactValue(item, seen, depth + 1));
-		if (value.length > 24) items.push(`[已省略 ${value.length - 24} 项]`);
-		return items;
-	}
-	const record = value as Record<string, unknown>;
-	const entries = Object.entries(record).slice(0, 32);
-	const result: Record<string, unknown> = {};
-	for (const [key, item] of entries) {
-		result[key] = compactValue(item, seen, depth + 1);
-	}
-	const remaining = Object.keys(record).length - entries.length;
-	if (remaining > 0) result.__truncated = `已省略 ${remaining} 个字段`;
-	return result;
-}
-
-function languageFromPath(path: string): string {
-	const lower = path.toLowerCase();
-	if (lower.endsWith(".ts") || lower.endsWith(".tsx")) return "typescript";
-	if (lower.endsWith(".js") || lower.endsWith(".jsx") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) return "javascript";
-	if (lower.endsWith(".py")) return "python";
-	if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "markdown";
-	if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
-	if (lower.endsWith(".css") || lower.endsWith(".scss") || lower.endsWith(".less")) return "css";
-	if (lower.endsWith(".json") || lower.endsWith(".jsonl")) return "json";
-	if (lower.endsWith(".yaml") || lower.endsWith(".yml")) return "yaml";
-	if (lower.endsWith(".sql")) return "sql";
-	if (lower.endsWith(".sh") || lower.endsWith(".bash") || lower.endsWith(".zsh")) return "bash";
-	return "plaintext";
 }

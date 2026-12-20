@@ -13,6 +13,25 @@ export function requiresCheckIn(taskType: TaskType): boolean {
 	return taskType !== "push_reminder" && taskType !== "check_in_reminder";
 }
 
+export type JobRunStatus = "running" | "success" | "error" | "skipped";
+
+export interface JobRunRecord {
+	id: string;
+	jobId: string;
+	jobName: string;
+	occurrenceId?: string;
+	scheduledAt?: string;
+	status: JobRunStatus;
+	startedAt: string;
+	finishedAt?: string;
+	durationMs?: number;
+	outputPreview?: string;
+	error?: string;
+	pushedToChannel?: string;
+	pushSkippedReason?: string;
+	trigger: "scheduled" | "manual" | "api";
+}
+
 export interface ScheduledJob {
 	id: string;
 	name: string;
@@ -25,6 +44,8 @@ export interface ScheduledJob {
 	prompt: string;
 	lastRunAt?: string;
 	nextRunAt?: string;
+	lastStatus?: JobRunStatus;
+	lastError?: string;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -59,6 +80,7 @@ export type JobRunStreamEvent =
 	| { type: "error"; message: string };
 
 export type CreateJobInput = Omit<ScheduledJob, "id" | "createdAt" | "updatedAt" | "lastRunAt" | "nextRunAt">;
+export type UpdateJobInput = Partial<ScheduledJob>;
 
 export const TASK_TYPE_LABELS: Record<TaskType, string> = {
 	daily_review: "Daily Review",

@@ -1,12 +1,17 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { Feedback } from "@dnd-kit/dom";
+import { DragDropProvider, useDragDropMonitor, useDraggable } from "@dnd-kit/react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, CornerUpLeft, Loader2, MessageCircleQuestion, Minimize2, Plus, RotateCcw, SendHorizontal, X } from "lucide-react";
+import { AlertTriangle, MessageCircleQuestion, Minimize2, Plus, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { appStore } from "../stores/app-store.js";
 import { btwStore } from "../stores/btw-store.js";
 import { chatStore } from "../stores/chat-store.js";
 import { sessionsStore } from "../stores/sessions-store.js";
+import { workspaceStore } from "../stores/workspace-store.js";
 import { useStoreSnapshot } from "./hooks.js";
-import { MarkdownArtifact } from "./MarkdownArtifact.js";
+import { Button, ConfirmCard, Dialog, getTabTriggerId, IconButton, PromptButton, pushNotice, TabPanel, Tabs } from "./ui/index.js";
+import { panelDragSensors } from "./ui/PanelDrag.js";
 import { getSession } from "../api/sessions.js";
 import {
 	constrainBtwGeometry,
@@ -17,8 +22,10 @@ import {
 	type BtwViewportSize,
 } from "../utils/btw-window.js";
 import type { BtwExchange, BtwTabState, BtwWindowGeometry } from "../types/btw.js";
+import { BtwComposer } from "./btw/BtwComposer.js";
+import { BtwExchangeItem } from "./btw/BtwExchangeItem.js";
 
-const BTW_DRAG_MOVE_THRESHOLD = 5;
+const floatingPanelFeedback = Feedback.configure({ feedback: "none" });
 
 interface GeometryInteractionState {
 	pointerId: number;
@@ -28,8 +35,10 @@ interface GeometryInteractionState {
 	latestGeometry: BtwWindowGeometry;
 }
 
-interface DragState extends GeometryInteractionState {
-	active: boolean;
+interface DragState {
+	sessionId: string;
+	geometry: BtwWindowGeometry;
+	latestGeometry: BtwWindowGeometry;
 }
 
 interface ResizeState extends GeometryInteractionState {
@@ -53,8 +62,22 @@ const RESIZE_HANDLES: Array<{ edge: BtwResizeEdge; className: string }> = [
  * never move the primary conversation input.
  */
 export function BtwPanel() {
+	return (
+		<DragDropProvider sensors={panelDragSensors}
+			plugins={(defaults) => defaults.map((plugin) => plugin === Feedback ? floatingPanelFeedback : plugin)}>
+			<BtwPanelContent />
+		</DragDropProvider>
+	);
+}
+
+function BtwPanelContent() {
 	const { t } = useTranslation();
-	const sessionId = useStoreSnapshot(sessionsStore, () => sessionsStore.currentSessionId);
+	const mainSession = useStoreSnapshot(sessionsStore, () => ({
+		id: sessionsStore.currentSessionId,
+		welcome: sessionsStore.isWelcomeView,
+	}));
+	const sessionId = mainSession.id;
+	const hasRealSession = Boolean(sessionId) && !mainSession.welcome;
 	const btw = useStoreSnapshot(btwStore, () => {
 		const session = btwStore.sessionFor(sessionsStore.currentSessionId);
 		const activeTab = btwStore.activeTabFor(sessionsStore.currentSessionId);
@@ -73,11 +96,15 @@ export function BtwPanel() {
 		};
 	});
 	const [bringingBackId, setBringingBackId] = useState<string | null>(null);
+	const [savingNoteId, setSavingNoteId] = useState<string | null>(null);
+	const [copiedKey, setCopiedKey] = useState<string | null>(null);
+	const copyResetTimerRef = useRef<number | null>(null);
 	const [confirmingTabId, setConfirmingTabId] = useState<string | null>(null);
 	const windowRef = useRef<HTMLDivElement | null>(null);
 	const inputRef = useRef<HTMLTextAreaElement | null>(null);
 	const listRef = useRef<HTMLDivElement | null>(null);
 	const tabStripRef = useRef<HTMLDivElement | null>(null);
+	const focusTabsAfterCloseRef = useRef(false);
 	const confirmCancelRef = useRef<HTMLButtonElement | null>(null);
 	const confirmDeleteRef = useRef<HTMLButtonElement | null>(null);
 	const focusBeforeConfirmRef = useRef<HTMLElement | null>(null);
@@ -86,6 +113,35 @@ export function BtwPanel() {
 	const visualGeometryRef = useRef<BtwWindowGeometry | null>(null);
 	const geometryFrameRef = useRef<number | null>(null);
 	const nearBottomRef = useRef(true);
+	const { handleRef, ref: draggableRef } = useDraggable({
+		id: "btw-panel",
+		disabled: !btw.visible || Boolean(confirmingTabId),
+	});
+	const setWindowElement = useCallback((element: HTMLDivElement | null) => {
+		windowRef.current = element;
+		draggableRef(element);
+	}, [draggableRef]);
+
+	useEffect(() => () => {
+		if (copyResetTimerRef.current !== null && typeof window !== "undefined") {
+			window.clearTimeout(copyResetTimerRef.current);
+		}
+	}, []);
+
+	const copyText = async (key: string, text: string) => {
+		if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
+		try {
+			await navigator.clipboard.writeText(text);
+			setCopiedKey(key);
+			if (copyResetTimerRef.current !== null) window.clearTimeout(copyResetTimerRef.current);
+			copyResetTimerRef.current = window.setTimeout(() => {
+				copyResetTimerRef.current = null;
+				setCopiedKey(null);
+			}, 1600);
+		} catch {
+			// Clipboard access can be denied by the browser; leave the action quiet.
+		}
+	};
 
 	useEffect(() => () => {
 		dragRef.current = null;
@@ -184,7 +240,9 @@ export function BtwPanel() {
 
 	useLayoutEffect(() => {
 		if (!btw.visible || !btw.activeTab) return;
-		inputRef.current?.focus({ preventScroll: true });
+		if (!tabStripRef.current?.contains(document.activeElement)) {
+			inputRef.current?.focus({ preventScroll: true });
+		}
 		const list = listRef.current;
 		if (list) {
 			list.scrollTop = btw.activeTab.scrollTop;
@@ -197,15 +255,28 @@ export function BtwPanel() {
 		if (!list || !btw.activeTab || !nearBottomRef.current) return;
 		list.scrollTop = list.scrollHeight;
 		btwStore.setScrollTop(sessionId ?? "", btw.activeTab.id, list.scrollTop);
-	}, [btw.activeTab?.id, btw.activeTab?.exchanges.length, btw.activeTab?.exchanges.at(-1)?.answer]);
+	}, [
+		btw.activeTab?.id,
+		btw.activeTab?.exchanges.length,
+		btw.activeTab?.exchanges.at(-1)?.answer,
+	]);
 
 	// Keep the active tab fully visible in the strip: creating or switching to
 	// a tab beyond the scroll edge must not clip its label and close button.
 	useLayoutEffect(() => {
-		if (!btw.activeTab) return;
-		tabStripRef.current
-			?.querySelector('[aria-selected="true"]')
-			?.scrollIntoView({ block: "nearest", inline: "nearest" });
+		if (!btw.activeTab) {
+			if (focusTabsAfterCloseRef.current) {
+				document.querySelector<HTMLButtonElement>("[data-inno-btw-trigger]")?.focus({ preventScroll: true });
+			}
+			focusTabsAfterCloseRef.current = false;
+			return;
+		}
+		const activeTrigger = tabStripRef.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]');
+		activeTrigger?.scrollIntoView({ block: "nearest", inline: "nearest" });
+		if (focusTabsAfterCloseRef.current) {
+			activeTrigger?.focus({ preventScroll: true });
+			focusTabsAfterCloseRef.current = false;
+		}
 	}, [btw.activeTab?.id, btw.tabs.length]);
 
 	// Delete confirmation focus management: focus "Cancel" on open, keep Tab
@@ -222,6 +293,40 @@ export function BtwPanel() {
 		};
 	}, [confirmingTabId]);
 
+	useDragDropMonitor({
+		onBeforeDragStart(event) {
+			if (resizeRef.current || !getInteractionGeometry()) event.preventDefault();
+		},
+		onDragStart() {
+			const geometry = getInteractionGeometry();
+			if (sessionId && geometry) dragRef.current = { sessionId, geometry, latestGeometry: geometry };
+		},
+		onDragMove({ operation: { position }, to, by }) {
+			const drag = dragRef.current;
+			const viewport = getViewport();
+			if (!drag || !viewport) return;
+			// The move event arrives before dnd-kit updates its position. The panel
+			// uses its own viewport bounds, so it doesn't enable dnd-kit's transform.
+			const x = to?.x ?? position.current.x + (by?.x ?? 0);
+			const y = to?.y ?? position.current.y + (by?.y ?? 0);
+			drag.latestGeometry = moveBtwGeometry(drag.geometry, x - position.initial.x, y - position.initial.y, viewport);
+			scheduleVisualGeometry(drag.latestGeometry);
+		},
+		onDragEnd({ canceled }) {
+			const drag = dragRef.current;
+			dragRef.current = null;
+			if (!drag) return;
+			if (canceled || drag.sessionId !== sessionId || !btw.visible) {
+				cancelGeometryFrame();
+				visualGeometryRef.current = null;
+				applyVisualGeometry(btwStore.windowGeometry);
+				return;
+			}
+			commitVisualGeometry(drag.latestGeometry);
+			btwStore.flushPersistence(drag.sessionId);
+		},
+	});
+
 	if (!sessionId || (!btw.visible && !btw.loadError)) return null;
 
 	const activeTab = btw.activeTab;
@@ -234,18 +339,82 @@ export function BtwPanel() {
 		void btwStore.ask(sessionId, activeTab.id, question);
 	};
 
+	const saveExchangeAsNote = async (exchange: BtwExchange) => {
+		if (savingNoteId) return;
+		setSavingNoteId(exchange.id);
+		try {
+			const slug = exchange.question.trim().replace(/[\\/:*?"<>|\s]+/g, "-").slice(0, 24) || "note";
+			const fileName = `问问笔记-${slug}-${Date.now().toString().slice(-4)}.md`;
+			await workspaceStore.createItem("", fileName, "file");
+			await workspaceStore.selectFile(fileName, undefined, workspaceStore.activeWorkspaceId);
+			const markdown = `# ${exchange.question.trim()}\n\n${exchange.answer.trim()}\n`;
+			workspaceStore.startEditing();
+			workspaceStore.updateEditBuffer(markdown);
+			const saved = await workspaceStore.saveFile();
+			if (!saved) return;
+			pushNotice({
+				id: "btw-save-note",
+				scope: "workspace",
+				tone: "success",
+				title: t("btw.notices.savedNoteTitle", "已存为工作区笔记"),
+				description: fileName,
+				duration: 3200,
+			});
+		} catch (err) {
+			pushNotice({
+				id: "btw-save-note-error",
+				scope: "btw",
+				tone: "danger",
+				title: t("btw.notices.saveNoteFailedTitle", "保存笔记失败"),
+				description: err instanceof Error ? err.message : t("common.retryLater", "请稍后重试"),
+				duration: 3600,
+			});
+		} finally {
+			setSavingNoteId(null);
+		}
+	};
+
 	const bringBack = (exchange: BtwExchange) => {
 		if (bringingBackId || !activeTab) return;
 		setBringingBackId(exchange.id);
+		const excerpt = exchange.question.trim().length > 22
+			? `${exchange.question.trim().slice(0, 22)}…`
+			: exchange.question.trim();
 		void btwStore
 			.bringBack(sessionId, activeTab.id, exchange.id)
 			.then(async () => {
+				pushNotice({
+					id: "btw-bring-back",
+					scope: "btw",
+					tone: "success",
+					title: t("btw.notices.broughtBackTitle", "已带回主对话"),
+					description: t("btw.notices.broughtBackDesc", "已将「{{excerpt}}」的旁注问答同步至主对话上下文，后续提问可直接引用。", { excerpt }),
+					duration: 3800,
+					...(appStore.workspaceMode === "full" ? {
+						action: {
+							label: t("btw.notices.viewMainChat", "查看主对话"),
+							variant: "secondary",
+							onClick: () => workspaceStore.setActiveSurface("conversation"),
+						},
+					} : {}),
+				});
 				if (chatStore.isSending) return;
 				const session = await getSession(sessionId);
 				chatStore.loadHistory(session.messages, sessionId);
+				requestAnimationFrame(() => {
+					const scrollEl = document.querySelector<HTMLElement>(".inno-chat-messages, .inno-chat-scroll");
+					if (scrollEl) scrollEl.scrollTo({ top: scrollEl.scrollHeight, behavior: "smooth" });
+				});
 			})
 			.catch(() => {
-				// Leave the exchange available for another attempt.
+				pushNotice({
+					id: "btw-bring-back-error",
+					scope: "btw",
+					tone: "danger",
+					title: t("btw.notices.bringBackFailedTitle", "带回主对话失败"),
+					description: t("btw.notices.bringBackFailedDesc", "同步到主对话时出现异常，请稍后重试。"),
+					duration: 3600,
+				});
 			})
 			.finally(() => setBringingBackId(null));
 	};
@@ -257,57 +426,9 @@ export function BtwPanel() {
 		}
 	};
 
-	const beginDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-		const geometry = getInteractionGeometry();
-		if (event.button !== 0 || !geometry) return;
-		if ((event.target as HTMLElement).closest("button, input, textarea, a")) return;
-		dragRef.current = {
-			pointerId: event.pointerId,
-			startX: event.clientX,
-			startY: event.clientY,
-			geometry,
-			latestGeometry: { ...geometry },
-			active: false,
-		};
-		event.currentTarget.setPointerCapture(event.pointerId);
-		event.preventDefault();
-	};
-
-	const moveDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-		const drag = dragRef.current;
-		if (!drag || drag.pointerId !== event.pointerId) return;
-		if (!drag.active) {
-			const movedX = event.clientX - drag.startX;
-			const movedY = event.clientY - drag.startY;
-			if (Math.hypot(movedX, movedY) <= BTW_DRAG_MOVE_THRESHOLD) return;
-			drag.active = true;
-		}
-		const viewport = getViewport();
-		if (!viewport) return;
-		const nextGeometry = moveBtwGeometry(
-			drag.geometry,
-			event.clientX - drag.startX,
-			event.clientY - drag.startY,
-			viewport,
-		);
-		drag.latestGeometry = nextGeometry;
-		scheduleVisualGeometry(nextGeometry);
-	};
-
-	const endDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-		const drag = dragRef.current;
-		if (drag?.pointerId !== event.pointerId) return;
-		dragRef.current = null;
-		if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-		if (!drag.active) return;
-		const geometry = drag.latestGeometry;
-		commitVisualGeometry(geometry);
-		btwStore.flushPersistence(sessionId);
-	};
-
 	const beginResize = (event: ReactPointerEvent<HTMLDivElement>, edge: BtwResizeEdge) => {
 		const geometry = getInteractionGeometry();
-		if (event.button !== 0 || !geometry) return;
+		if (event.button !== 0 || !geometry || dragRef.current) return;
 		resizeRef.current = {
 			pointerId: event.pointerId,
 			startX: event.clientX,
@@ -348,6 +469,7 @@ export function BtwPanel() {
 
 	const closeTab = (tab: BtwTabState) => {
 		if (!tab.draft.trim() && tab.exchanges.length === 0) {
+			focusTabsAfterCloseRef.current = true;
 			btwStore.closeTab(sessionId, tab.id);
 			setConfirmingTabId(null);
 			return;
@@ -356,6 +478,7 @@ export function BtwPanel() {
 	};
 	const confirmClose = () => {
 		if (!confirmingTabId) return;
+		focusTabsAfterCloseRef.current = true;
 		btwStore.closeTab(sessionId, confirmingTabId);
 		setConfirmingTabId(null);
 	};
@@ -364,11 +487,11 @@ export function BtwPanel() {
 	return (
 		<AnimatePresence>
 			<motion.div
-				ref={windowRef}
+				ref={setWindowElement}
 				key="btw-window"
 				role="dialog"
 				aria-label={t("btw.title")}
-				className="inno-btw-window absolute z-30 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] shadow-xl"
+				className="inno-btw-window inno-btw-floating-card absolute z-30 flex min-h-0 min-w-0 flex-col overflow-hidden"
 				style={{
 					left: renderGeometry.x,
 					top: renderGeometry.y,
@@ -376,36 +499,44 @@ export function BtwPanel() {
 					height: renderGeometry.height,
 				}}
 				initial={{ opacity: 0, scale: 0.98 }}
-				animate={{ opacity: 1, scale: 1 }}
-				exit={{ opacity: 0, scale: 0.98 }}
-					transition={{ duration: 0.16, ease: "easeOut" }}
+				animate={{ opacity: 1, scale: 1, x: 0, y: 0 }}
+				exit={{ opacity: 0, y: -6, scale: 0.97 }}
+					transition={{ duration: 0.14, ease: [0.2, 0, 0, 1] }}
 					onKeyDown={(event) => {
 						if (event.key === "Escape") {
-							dragRef.current = null;
 						resizeRef.current = null;
 					}
 				}}
 			>
 				<div
-					className="inno-btw-titlebar flex h-9 shrink-0 items-center gap-2 border-b border-[var(--inno-border)] px-3"
-					onPointerDown={beginDrag}
-					onPointerMove={moveDrag}
-					onPointerUp={endDrag}
-					onPointerCancel={endDrag}
+					className="inno-btw-titlebar inno-btw-floating-header relative flex h-11 shrink-0 cursor-grab items-center justify-between gap-2 px-3 active:cursor-grabbing"
+					ref={handleRef}
+					tabIndex={0}
+					aria-label={t("common.movePanel", { name: t("btw.title") })}
 				>
-					<MessageCircleQuestion size={15} className="text-[var(--inno-accent)]" aria-hidden="true" />
-					<span className="truncate text-xs font-medium text-[var(--inno-text)]">{t("btw.title")}</span>
-					<span className="min-w-0 flex-1 truncate text-[11px] text-[var(--inno-text-subtle)]">{t("btw.subtitle")}</span>
-					<button
-						type="button"
-						className="inno-btw-window-button flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
-						title={t("btw.minimize")}
-						aria-label={t("btw.minimize")}
-						onPointerDown={(event) => event.stopPropagation()}
-						onClick={() => btwStore.minimizePanel()}
-					>
-						<Minimize2 size={14} />
-					</button>
+					<span className="inno-btw-drag-pill" aria-hidden="true" />
+					<div className="flex min-w-0 flex-1 items-center gap-1.5">
+						<IconButton
+							size="xs"
+							className="inno-btw-window-button shrink-0"
+							title={t("btw.minimize")}
+							aria-label={t("btw.minimize")}
+							data-no-panel-drag
+							onClick={() => btwStore.minimizePanel()}
+						>
+							<Minimize2 size={14} />
+						</IconButton>
+						<span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[var(--inno-surface-muted)] text-[var(--inno-accent)]">
+							<MessageCircleQuestion size={14} strokeWidth={1.85} aria-hidden="true" />
+						</span>
+						<span className="truncate text-[length:var(--inno-font-size-caption)] font-medium text-[var(--inno-text)]">
+							{activeTab?.exchanges[0]?.question?.trim()
+								? (activeTab.exchanges[0].question.trim().length > 16
+									? `${activeTab.exchanges[0].question.trim().slice(0, 16)}…`
+									: activeTab.exchanges[0].question.trim())
+								: (activeTab ? t("btw.tabLabel", { number: activeTab.number }) : t("btw.title"))}
+						</span>
+					</div>
 				</div>
 
 				{btw.loadError ? (
@@ -413,21 +544,13 @@ export function BtwPanel() {
 						<p className="text-sm font-medium text-[var(--inno-text)]">{t("btw.loadErrorTitle")}</p>
 						<p className="text-xs leading-5 text-[var(--inno-text-muted)]">{t("btw.loadErrorDetail")}</p>
 						<div className="mt-1 flex items-center gap-2">
-							<button
-								type="button"
-								className="flex items-center gap-1.5 rounded-md border border-[var(--inno-border)] px-3 py-1.5 text-xs text-[var(--inno-text)] transition-colors hover:bg-[var(--inno-surface-muted)]"
-								onClick={() => void btwStore.openOrRestore(sessionId)}
-							>
+							<Button variant="secondary" size="xs" shape="pill" onClick={() => void btwStore.openOrRestore(sessionId)}>
 								<RotateCcw size={12} aria-hidden="true" />
 								{t("btw.retry")}
-							</button>
-							<button
-								type="button"
-								className="rounded-md px-3 py-1.5 text-xs text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface-muted)]"
-								onClick={() => btwStore.togglePanel(false)}
-							>
+							</Button>
+							<Button variant="ghost" size="xs" shape="pill" onClick={() => btwStore.togglePanel(false)}>
 								{t("btw.cancel")}
-							</button>
+							</Button>
 						</div>
 					</div>
 				) : activeTab ? (
@@ -435,136 +558,86 @@ export function BtwPanel() {
 				<div className="inno-btw-tab-strip flex shrink-0 items-center gap-1 border-b border-[var(--inno-border)] px-2">
 					{/* The "+" button stays pinned outside the scroll area so the create
 						entry never scrolls away as tabs accumulate. */}
-					<div ref={tabStripRef} className="min-w-0 flex-1 overflow-x-auto" role="tablist" aria-label={t("btw.tabs")}>
-						<div className="flex min-w-max items-center gap-1 py-1">
-							{btw.tabs.map((tab) => {
-								const active = tab.id === activeTab.id;
-								return (
-									<div
-										key={tab.id}
-										role="tab"
-										aria-selected={active}
-										className={`inno-btw-tab flex h-7 items-center rounded-md text-xs ${active ? "inno-btw-tab-active" : "text-[var(--inno-text-muted)]"}`}
-									>
-										<button
-											type="button"
-											className="h-full max-w-36 truncate px-2 text-left"
-											onClick={() => btwStore.selectTab(sessionId, tab.id)}
-										>
-											{t("btw.tabLabel", { number: tab.number })}
-										</button>
-										<button
-											type="button"
-											className="mr-1 flex h-5 w-5 items-center justify-center rounded text-[var(--inno-text-subtle)] transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
-											title={t("btw.closeTab", { number: tab.number })}
-											aria-label={t("btw.closeTab", { number: tab.number })}
-											onClick={() => closeTab(tab)}
-										>
-											<X size={12} />
-										</button>
-									</div>
-								);
-							})}
-						</div>
+					<div ref={tabStripRef} className="inno-btw-tab-scroll min-w-0 flex-1 overflow-x-auto">
+						<Tabs
+							id="btw-tabs"
+							variant="pill"
+							size="compact"
+							value={activeTab.id}
+							onValueChange={(tabId) => btwStore.selectTab(sessionId, tabId)}
+							ariaLabel={t("btw.tabs")}
+							className="inno-btw-tabs py-1"
+							items={btw.tabs.map((tab) => ({
+								value: tab.id,
+								label: t("btw.tabLabel", { number: tab.number }),
+								close: {
+									label: t("btw.closeTab", { number: tab.number }),
+									onClose: () => closeTab(tab),
+								},
+							}))}
+						/>
 					</div>
-					<button
-						type="button"
-						className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
+					<IconButton
+						size="xs"
+						className="shrink-0"
 						title={t("btw.newTab")}
 						aria-label={t("btw.newTab")}
 						onClick={() => btwStore.createTab(sessionId)}
 					>
 						<Plus size={14} />
-					</button>
+					</IconButton>
 				</div>
 
-				<div
+				<TabPanel
+					id="btw-tabs-panel"
+					labelledBy={getTabTriggerId("btw-tabs", activeTab.id)}
 					ref={listRef}
-					className="inno-btw-thread-list flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-3"
+					className="inno-btw-thread-list inno-stable-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4"
 					onScroll={(event) => {
 						const list = event.currentTarget;
 						nearBottomRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
 						btwStore.setScrollTop(sessionId, activeTab.id, list.scrollTop);
 					}}
-					role="tabpanel"
-					aria-label={t("btw.tabLabel", { number: activeTab.number })}
 				>
+					<div className="mx-auto flex w-full flex-1 flex-col gap-5">
 					{activeTab.exchanges.length === 0 ? (
-						<p className="m-auto max-w-56 py-6 text-center text-xs text-[var(--inno-text-subtle)]">{t("btw.emptyHint")}</p>
+						<div className="m-auto flex max-w-72 flex-col items-center gap-2 py-10 text-center">
+							<div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--inno-surface-muted)] text-[var(--inno-accent)]">
+								<MessageCircleQuestion size={20} strokeWidth={1.75} />
+							</div>
+							<p className="text-sm font-medium text-[var(--inno-text)]">{t("btw.title")}</p>
+							<p className="text-xs leading-relaxed text-[var(--inno-text-subtle)]">{t("btw.emptyHint")}</p>
+						</div>
 					) : null}
 					{activeTab.exchanges.map((exchange) => (
-						<div key={exchange.id} className="flex flex-col gap-1.5">
-							<div className="self-end rounded-lg bg-[var(--inno-accent-soft)] px-3 py-1.5 text-sm text-[var(--inno-text)]">
-								{exchange.question}
-							</div>
-							<div className="self-stretch rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-3 py-2 text-sm">
-								{exchange.status === "pending" ? (
-									<span className="flex items-center gap-2 text-[var(--inno-text-muted)]">
-										<Loader2 size={14} className="animate-spin" aria-hidden="true" />
-										{t("btw.thinking")}
-									</span>
-								) : exchange.status === "error" ? (
-									<span className="flex items-center gap-2 text-[var(--inno-danger)]">
-										<span className="min-w-0 flex-1 text-xs">{t("btw.error", { message: exchange.error ?? "" })}</span>
-										<button
-											type="button"
-											className="flex shrink-0 items-center gap-1 rounded-md border border-[var(--inno-border)] px-2 py-1 text-xs text-[var(--inno-text)] transition-colors hover:bg-[var(--inno-surface)]"
-											onClick={() => void btwStore.retry(sessionId, activeTab.id, exchange.id)}
-										>
-											<RotateCcw size={12} aria-hidden="true" />
-											{t("btw.retry")}
-										</button>
-									</span>
-								) : (
-									<>
-										<MarkdownArtifact content={exchange.answer} compact />
-										<div className="mt-2 flex justify-end">
-											{exchange.broughtBack ? (
-												<span className="flex items-center gap-1 text-xs text-[var(--inno-text-subtle)]">
-													<Check size={12} aria-hidden="true" />
-													{t("btw.broughtBack")}
-												</span>
-											) : (
-												<button
-													type="button"
-													className="flex items-center gap-1 rounded-md border border-[var(--inno-border)] px-2 py-1 text-xs text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-surface)] hover:text-[var(--inno-text)] disabled:opacity-50"
-													disabled={bringingBackId !== null}
-													title={t("btw.bringBackHint")}
-													onClick={() => bringBack(exchange)}
-												>
-													{bringingBackId === exchange.id ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <CornerUpLeft size={12} aria-hidden="true" />}
-													{t("btw.bringBack")}
-												</button>
-											)}
-										</div>
-									</>
-								)}
-							</div>
-						</div>
+						<BtwExchangeItem
+							key={exchange.id}
+							exchange={exchange}
+							pending={pending}
+							copiedQuestion={copiedKey === `${exchange.id}:question`}
+							copiedAnswer={copiedKey === `${exchange.id}:answer`}
+							canBringBack={hasRealSession}
+							bringingBackBusy={bringingBackId !== null}
+							isBringingBack={bringingBackId === exchange.id}
+							savingNoteBusy={savingNoteId !== null}
+							isSavingNote={savingNoteId === exchange.id}
+							onCopy={(key, text) => void copyText(key, text)}
+							onRetry={(exchangeId) => void btwStore.retry(sessionId, activeTab.id, exchangeId)}
+							onBringBack={bringBack}
+							onSaveAsNote={(item) => void saveExchangeAsNote(item)}
+						/>
 					))}
-				</div>
+					</div>
+				</TabPanel>
 
-				<div className="flex shrink-0 items-end gap-2 border-t border-[var(--inno-border)] px-3 py-2.5">
-					<textarea
-						ref={inputRef}
-						className="max-h-28 min-h-[2.25rem] flex-1 resize-none rounded-lg border border-[var(--inno-border)] bg-[var(--inno-chat-bg)] px-3 py-2 text-sm text-[var(--inno-text)] outline-none placeholder:text-[var(--inno-text-subtle)] focus:border-[var(--inno-accent)]"
-						placeholder={t("btw.placeholder")}
-						rows={1}
-						value={activeTab.draft}
-						onChange={(event) => btwStore.setDraft(sessionId, activeTab.id, event.target.value)}
-						onKeyDown={handleKeyDown}
-					/>
-					<button
-						type="button"
-						className="inno-composer-send flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-50"
-						title={t("btw.send")}
-						aria-label={t("btw.send")}
-						disabled={!activeTab.draft.trim() || pending}
-						onClick={send}
-					>
-						{pending ? <Loader2 size={15} className="animate-spin" /> : <SendHorizontal size={15} />}
-					</button>
-				</div>
+				<BtwComposer
+					sessionId={sessionId}
+					activeTab={activeTab}
+					pending={pending}
+					inputRef={inputRef}
+					onSend={send}
+					onKeyDown={handleKeyDown}
+				/>
 				</>
 				) : null}
 
@@ -582,45 +655,30 @@ export function BtwPanel() {
 				))}
 
 				{confirmingTab ? (
-					<div
-						className="absolute inset-0 z-20 flex items-center justify-center bg-[color-mix(in_srgb,var(--inno-surface)_78%,transparent)] p-4 backdrop-blur-[2px]"
-						onKeyDown={(event) => {
-							if (event.key === "Escape") {
-								event.stopPropagation();
-								setConfirmingTabId(null);
-								return;
-							}
-							if (event.key === "Tab") {
-								// Keep focus cycling between the two dialog buttons.
-								event.preventDefault();
-								const next = document.activeElement === confirmDeleteRef.current ? confirmCancelRef.current : confirmDeleteRef.current;
-								next?.focus();
-							}
-						}}
+					<Dialog
+						scoped
+						role="alertdialog"
+						label={t("btw.closeConfirm", { number: confirmingTab.number })}
+						onClose={() => setConfirmingTabId(null)}
 					>
-						<div className="w-full max-w-xs rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-4 shadow-xl" role="alertdialog" aria-modal="true" aria-labelledby="btw-close-title">
-							<h2 id="btw-close-title" className="text-sm font-semibold text-[var(--inno-text)]">{t("btw.closeConfirm", { number: confirmingTab.number })}</h2>
-							<p className="mt-2 text-xs leading-5 text-[var(--inno-text-muted)]">{t("btw.closeConfirmDetail")}</p>
-							<div className="mt-4 flex justify-end gap-2">
-								<button
-									ref={confirmCancelRef}
-									type="button"
-									className="rounded-md px-3 py-1.5 text-xs text-[var(--inno-text-muted)] hover:bg-[var(--inno-surface-muted)]"
-									onClick={() => setConfirmingTabId(null)}
-								>
-									{t("btw.cancel")}
-								</button>
-								<button
-									ref={confirmDeleteRef}
-									type="button"
-									className="rounded-md bg-[var(--inno-danger)] px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
-									onClick={confirmClose}
-								>
-									{t("btw.closeAndDelete")}
-								</button>
-							</div>
-						</div>
-					</div>
+						<ConfirmCard
+							className="w-full max-w-[360px]"
+							icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-danger)]" />}
+							title={t("btw.closeConfirm", { number: confirmingTab.number })}
+							titleId="btw-close-title"
+							description={t("btw.closeConfirmDetail")}
+							actions={
+								<>
+									<PromptButton ref={confirmCancelRef} variant="secondary" onClick={() => setConfirmingTabId(null)}>
+										{t("btw.cancel")}
+									</PromptButton>
+									<PromptButton ref={confirmDeleteRef} variant="danger" data-autofocus onClick={confirmClose}>
+										{t("btw.closeAndDelete")}
+									</PromptButton>
+								</>
+							}
+						/>
+					</Dialog>
 				) : null}
 			</motion.div>
 		</AnimatePresence>

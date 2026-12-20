@@ -1,9 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { DropdownMenu, DropdownMenuActionItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from "./Menu.js";
 
 export interface ContextMenuItem {
 	label: ReactNode;
+	icon?: ReactNode;
 	onSelect: () => void;
 	danger?: boolean;
+	separatorBefore?: boolean;
 }
 
 interface ContextMenuProps {
@@ -13,66 +17,45 @@ interface ContextMenuProps {
 	onClose: () => void;
 }
 
-/** Margin kept between the menu and the viewport edges. */
-const VIEWPORT_MARGIN = 8;
-
-/** Shared fixed-position context menu used by workspace files and attachments. */
+/** Fixed-coordinate context actions using the shared menu behavior and styling. */
 export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
-	const menuRef = useRef<HTMLDivElement>(null);
-	// Clamped position; null until the menu has been measured once so it never
-	// flashes off-screen when opened near the right/bottom edge (e.g. phones).
-	const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
-
-	useEffect(() => {
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") onClose();
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [onClose]);
-
-	useLayoutEffect(() => {
-		const el = menuRef.current;
-		if (!el) return;
-		const rect = el.getBoundingClientRect();
-		const left = Math.max(VIEWPORT_MARGIN, Math.min(x, window.innerWidth - rect.width - VIEWPORT_MARGIN));
-		const top = Math.max(VIEWPORT_MARGIN, Math.min(y, window.innerHeight - rect.height - VIEWPORT_MARGIN));
-		setPosition({ left, top });
-	}, [x, y]);
-
-	return (
-		<>
-			<div
-				className="fixed inset-0 z-40"
-				aria-hidden="true"
-				onClick={(event) => { event.stopPropagation(); onClose(); }}
-				onContextMenu={(event) => event.stopPropagation()}
-			/>
-			<div
-				ref={menuRef}
+	// Portal the fixed-position trigger anchor to document.body: callers pass
+	// viewport coordinates (clientX/clientY), while ancestors such as
+	// .inno-desktop-sidebar-panel use `contain: layout` / `transform` and would
+	// otherwise capture `position: fixed` and offset the menu from the cursor.
+	const menu = (
+		<DropdownMenu open onOpenChange={(open) => { if (!open) onClose(); }}>
+			<DropdownMenuTrigger asChild>
+				<button
+					type="button"
+					aria-hidden="true"
+					tabIndex={-1}
+					className="inno-context-menu-anchor"
+					style={{ left: x, top: y }}
+				/>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent
+				align="start"
+				side="bottom"
+				sideOffset={0}
+				collisionPadding={8}
 				className="inno-smart-menu"
-				style={{
-					left: position?.left ?? x,
-					top: position?.top ?? y,
-					visibility: position ? "visible" : "hidden",
-				}}
-				onClick={(event) => event.stopPropagation()}
-				onContextMenu={(event) => event.stopPropagation()}
+				onCloseAutoFocus={(event) => event.preventDefault()}
 			>
 				{items.map((item, index) => (
-					<button
-						key={index}
-						type="button"
-						className={`inno-smart-menu-item ${item.danger ? "is-danger" : ""}`}
-						onClick={() => {
-							item.onSelect();
-							onClose();
-						}}
-					>
-						{item.label}
-					</button>
+					<Fragment key={index}>
+						{item.separatorBefore && index > 0 ? <DropdownMenuSeparator /> : null}
+						<DropdownMenuActionItem
+							icon={item.icon}
+							label={item.label}
+							variant={item.danger ? "danger" : "default"}
+							className="inno-smart-menu-item"
+							onSelect={item.onSelect}
+						/>
+					</Fragment>
 				))}
-			</div>
-		</>
+			</DropdownMenuContent>
+		</DropdownMenu>
 	);
+	return typeof document !== "undefined" ? createPortal(menu, document.body) : menu;
 }

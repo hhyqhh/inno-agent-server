@@ -77,6 +77,33 @@ async function skipOccurrence(occurrenceId: string) {
 	});
 }
 
+describe("check-ins history", () => {
+	it("returns the tenant store's persisted daily history", async () => {
+		const { occurrence } = await plannedOccurrence();
+		await checkInStore.recordOccurrence({
+			...occurrence,
+			status: "success",
+			runId: "history-run",
+			finishedAt: new Date().toISOString(),
+		});
+		const res = fakeRes();
+		const handled = await handleCheckInsRoutes(
+			fakeReq({}), res, "GET", "/api/checkins/history",
+			{ checkInStore, tenantStore: tenantStore as unknown as TenantStore },
+		);
+
+		expect(handled).toBe(true);
+		expect(res.statusCode).toBe(200);
+		expect(res.payload).toEqual([
+			expect.objectContaining({
+				checkedIn: true,
+				completedCount: 1,
+				items: [expect.objectContaining({ occurrenceId: occurrence.occurrenceId, status: "success" })],
+			}),
+		]);
+	});
+});
+
 describe("check-ins skip/claim idempotency", () => {
 	it("treats a repeated skip of an already-skipped slot as success", async () => {
 		const { occurrence } = await plannedOccurrence();

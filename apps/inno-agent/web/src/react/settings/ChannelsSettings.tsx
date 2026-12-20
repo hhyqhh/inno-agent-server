@@ -8,7 +8,8 @@ import type { InnoSettings, ChannelsSettingsPayload, PersonalBridgeChannelConfig
 import { inputCls } from "../ui/input.js";
 import { checkboxCls } from "../ui/checkbox.js";
 import { Switch } from "../ui/Switch.js";
-import { SettingsSection } from "./primitives.js";
+import { SettingsSection, SettingsCard, SettingsFieldTile, SettingsStatusBadge } from "./primitives.js";
+import { Button, Checkbox, Input, Textarea } from "../ui/index.js";
 
 const labelCls = "mb-0.5 block text-xs text-[var(--inno-text-muted)]";
 const checkCls = "flex items-center gap-1.5 text-xs text-[var(--inno-text-muted)]";
@@ -25,19 +26,19 @@ function ChannelCard({ icon, title, desc, enabled, onEnabledChange, children }: 
 	children: ReactNode;
 }) {
 	return (
-		<div className="rounded-lg bg-[var(--inno-surface)] p-4">
-			<div className="flex items-start justify-between gap-3">
-				<div className="flex min-w-0 items-start gap-2.5">
-					<span className="mt-0.5 shrink-0 text-[var(--inno-text)]">{icon}</span>
+		<SettingsCard padded={false} className="overflow-hidden">
+			<div className="flex items-start justify-between gap-3 px-5 py-4">
+				<div className="flex min-w-0 items-start gap-3">
+					<span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--inno-settings-control-bg)] text-[var(--inno-text)] shadow-[var(--inno-settings-control-shadow)]">{icon}</span>
 					<div className="min-w-0">
 						<h4 className="text-sm font-medium text-[var(--inno-text)]">{title}</h4>
-						<p className="mt-0.5 text-xs leading-relaxed text-[var(--inno-text-muted)]">{desc}</p>
+						<p className="mt-1 text-xs leading-relaxed text-[var(--inno-text-subtle)]">{desc}</p>
 					</div>
 				</div>
-				<Switch checked={enabled} onChange={onEnabledChange} />
+				<Switch checked={enabled} onChange={onEnabledChange} aria-label={title} />
 			</div>
-			<div className="mt-4 grid gap-3">{children}</div>
-		</div>
+			<div className="relative grid gap-3 px-5 py-4 before:pointer-events-none before:absolute before:inset-x-5 before:top-0 before:h-px before:bg-[var(--inno-settings-divider)]">{children}</div>
+		</SettingsCard>
 	);
 }
 
@@ -48,19 +49,10 @@ function ChannelStatusRow({ connected, label, detail }: {
 	detail?: string | null;
 }) {
 	return (
-		<div className="flex items-center gap-2 rounded border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-3 py-2">
-			{connected ? (
-				<>
-					<Wifi size={14} className="shrink-0 text-[var(--inno-success)]" />
-					<span className="text-xs font-medium text-[var(--inno-success)]">{label}</span>
-					{detail ? <span className="ml-1 text-xs text-[var(--inno-text-subtle)]">{detail}</span> : null}
-				</>
-			) : (
-				<>
-					<WifiOff size={14} className="shrink-0 text-[var(--inno-text-subtle)]" />
-					<span className="text-xs text-[var(--inno-text-muted)]">{label}</span>
-				</>
-			)}
+		<div className="flex flex-wrap items-center gap-2 rounded-xl bg-[var(--inno-settings-control-bg)] px-3.5 py-2.5 shadow-[var(--inno-settings-control-shadow)]">
+			{connected ? <Wifi size={14} className="shrink-0 text-[var(--inno-success)]" /> : <WifiOff size={14} className="shrink-0 text-[var(--inno-text-subtle)]" />}
+			<SettingsStatusBadge tone={connected ? "success" : "neutral"} dot>{label}</SettingsStatusBadge>
+			{connected && detail ? <span className="ml-1 break-all text-xs text-[var(--inno-text-subtle)]">{detail}</span> : null}
 		</div>
 	);
 }
@@ -76,13 +68,10 @@ function QrPanel({ children }: { children: ReactNode }) {
 
 function QrActionButton({ label, onClick }: { label: string; onClick: () => void }) {
 	return (
-		<button
-			className="flex items-center gap-1.5 rounded-md inno-primary-button px-3 py-1.5 text-xs text-white"
-			onClick={onClick}
-		>
+		<Button variant="primary" size="xs" shape="pill" onClick={onClick}>
 			<QrCodeIcon size={14} />
 			{label}
-		</button>
+		</Button>
 	);
 }
 
@@ -100,19 +89,18 @@ function AccessControl({ personalOnly, onPersonalOnlyChange, userIds, onUserIdsC
 		<div className="grid gap-2">
 			{personalOnly !== undefined && (
 				<label className={checkCls}>
-					<input type="checkbox" className={checkboxCls} checked={personalOnly} onChange={(e) => onPersonalOnlyChange?.(e.target.checked)} />
+					<Checkbox checked={personalOnly} onChange={(e) => onPersonalOnlyChange?.(e.target.checked)} />
 					{t("settings.channels.personalOnly")}
 				</label>
 			)}
-			<div>
-				<label className={labelCls}>{t("settings.channels.allowedUserIds")}</label>
-				<textarea
-					className={`${inputCls} h-14 resize-y`}
+			<SettingsFieldTile label={t("settings.channels.allowedUserIds")}>
+				<Textarea
+					className="inno-ui-textarea--bare h-14 resize-y text-xs"
 					placeholder={t("settings.channels.allowedUserIdsHint") ?? ""}
 					value={userIds}
 					onChange={(e) => onUserIdsChange(e.target.value)}
 				/>
-			</div>
+			</SettingsFieldTile>
 		</div>
 	);
 }
@@ -144,6 +132,7 @@ function FeishuChannel({ settings, state, onStateChange, credsManaged }: {
 	}, []);
 
 	const startQrRegister = useCallback(async () => {
+		if (credsManaged) return;
 		setQrState("scanning");
 		setQrUrl(null);
 		setQrError(null);
@@ -177,7 +166,7 @@ function FeishuChannel({ settings, state, onStateChange, credsManaged }: {
 			setQrState(null);
 			setQrError(err instanceof Error ? err.message : "QR registration failed");
 		}
-	}, [onStateChange]);
+	}, [credsManaged, onStateChange]);
 
 	const configured = Boolean(settings.feishu?.appId) || qrState === "confirmed";
 
@@ -195,7 +184,8 @@ function FeishuChannel({ settings, state, onStateChange, credsManaged }: {
 				detail={settings.feishu?.appId ? `App ID: ${settings.feishu.appId}` : null}
 			/>
 
-			<QrPanel>
+			{!credsManaged ? (
+				<QrPanel>
 				{qrState === "waitingScan" && qrUrl ? (
 					<>
 						<div className="text-xs font-medium text-[var(--inno-text)]">{t("settings.feishu.qrTitle")}</div>
@@ -221,20 +211,22 @@ function FeishuChannel({ settings, state, onStateChange, credsManaged }: {
 				{qrError && (
 					<div className="rounded bg-[var(--inno-danger-bg)] px-2 py-1 text-xs text-[var(--inno-danger)]">{qrError}</div>
 				)}
-			</QrPanel>
+				</QrPanel>
+			) : null}
 
 			{state.enabled && (
 				<>
 					{!credsManaged && (
 						<div className="grid grid-cols-2 gap-2">
-							<div>
-								<label className={labelCls}>{t("settings.channels.feishu.appId")}</label>
-								<input className={inputCls} value={state.appId} onChange={(e) => onStateChange({ appId: e.target.value })} />
-							</div>
-							<div>
-								<label className={labelCls}>{t("settings.channels.feishu.appSecret")} {settings.feishu?.appSecret && <span className="text-[var(--inno-text-subtle)]">(••••)</span>}</label>
-								<input className={inputCls} type="password" placeholder={t("settings.channels.feishu.appSecretHint") ?? ""} value={state.appSecret} onChange={(e) => onStateChange({ appSecret: e.target.value })} />
-							</div>
+							<SettingsFieldTile label={t("settings.channels.feishu.appId")}>
+								<Input variant="bare" className="w-full text-xs" value={state.appId} onChange={(e) => onStateChange({ appId: e.target.value })} />
+							</SettingsFieldTile>
+							<SettingsFieldTile
+								label={t("settings.channels.feishu.appSecret")}
+								badge={settings.feishu?.appSecret ? "(••••)" : undefined}
+							>
+								<Input variant="bare" className="w-full text-xs" type="password" placeholder={t("settings.channels.feishu.appSecretHint") ?? ""} value={state.appSecret} onChange={(e) => onStateChange({ appSecret: e.target.value })} />
+							</SettingsFieldTile>
 						</div>
 					)}
 					<AccessControl
@@ -251,12 +243,13 @@ function FeishuChannel({ settings, state, onStateChange, credsManaged }: {
 
 /* ---------- WeChat channel (iLink native) ---------- */
 
-function WechatChannel({ state, onStateChange }: {
+function WechatChannel({ state, onStateChange, credsManaged }: {
 	state: {
 		enabled: boolean;
 		allowedUsers: string;
 	};
 	onStateChange: (patch: Partial<{ enabled: boolean; allowedUsers: string }>) => void;
+	credsManaged?: boolean;
 }) {
 	const { t } = useTranslation();
 
@@ -280,6 +273,7 @@ function WechatChannel({ state, onStateChange }: {
 	}, [state.enabled]);
 
 	const startQrLogin = useCallback(async () => {
+		if (credsManaged) return;
 		setQrStatus("scanning");
 		setQrUrl(null);
 		setQrError(null);
@@ -310,7 +304,7 @@ function WechatChannel({ state, onStateChange }: {
 			setQrStatus(null);
 			setQrError(err instanceof Error ? err.message : "QR login failed");
 		}
-	}, []);
+	}, [credsManaged]);
 
 	const connected = wxConnected || qrStatus === "confirmed";
 
@@ -328,7 +322,8 @@ function WechatChannel({ state, onStateChange }: {
 				detail={connected && wxBotId ? `${t("settings.channels.wechat.botId")}: ${wxBotId}` : null}
 			/>
 
-			<QrPanel>
+			{!credsManaged ? (
+				<QrPanel>
 				{qrUrl && qrStatus !== "confirmed" && qrStatus !== "expired" && (
 					<QRCodeSVG value={qrUrl} size={192} level="M" />
 				)}
@@ -359,7 +354,8 @@ function WechatChannel({ state, onStateChange }: {
 				{qrError && (
 					<div className="rounded bg-[var(--inno-danger-bg)] px-2 py-1 text-xs text-[var(--inno-danger)]">{qrError}</div>
 				)}
-			</QrPanel>
+				</QrPanel>
+			) : null}
 
 			{state.enabled && (
 				<AccessControl
@@ -498,7 +494,7 @@ export function ChannelsSettings({ settings }: { settings: InnoSettings }) {
 				</div>
 			)}
 
-			<WechatChannel state={wechat} onStateChange={patchWechat} />
+			<WechatChannel state={wechat} onStateChange={patchWechat} credsManaged={credsManaged} />
 
 			{/* Bridge Token (used by QQ sidecar) — operator-managed when credsManaged */}
 			{QQ_CHANNEL_READY && qqEnabled && !credsManaged && (
@@ -519,13 +515,15 @@ export function ChannelsSettings({ settings }: { settings: InnoSettings }) {
 			<div className="grid justify-items-start gap-2">
 				{formError && <div className="w-full rounded bg-[var(--inno-danger-bg)] px-2 py-1 text-xs text-[var(--inno-danger)]">{formError}</div>}
 				{saveMsg && <div className="w-full rounded bg-[var(--inno-success-bg)] px-2 py-1 text-xs text-[var(--inno-success)]">{saveMsg}</div>}
-				<button
-					className="rounded-md inno-primary-button px-3 py-1.5 text-xs text-white disabled:opacity-50"
+				<Button
+					variant="primary"
+					size="xs"
+					shape="pill"
 					disabled={saving}
 					onClick={() => void handleSave()}
 				>
 					{saving ? t("settings.channels.saving") : t("settings.channels.save")}
-				</button>
+				</Button>
 			</div>
 		</SettingsSection>
 	);

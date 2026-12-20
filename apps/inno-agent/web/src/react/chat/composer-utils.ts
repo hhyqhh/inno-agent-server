@@ -81,6 +81,8 @@ function parseCssPixels(value: string): number {
 	return Number.isFinite(parsed) ? parsed : 0;
 }
 
+const composerMeasurements = new WeakMap<HTMLTextAreaElement, { value: string; placeholder: string; geometry: string; height: number }>();
+
 /** Resize using the browser's actual wrapped-text height and keep the caret stable. */
 export function resizeComposerTextarea(el: HTMLTextAreaElement): number {
 	const styles = window.getComputedStyle(el);
@@ -90,15 +92,59 @@ export function resizeComposerTextarea(el: HTMLTextAreaElement): number {
 	const verticalBorder = parseCssPixels(styles.borderTopWidth) + parseCssPixels(styles.borderBottomWidth);
 	const minHeight = Math.ceil(lineHeight * COMPOSER_MIN_LINES + verticalPadding + verticalBorder);
 	const maxHeight = Math.ceil(lineHeight * COMPOSER_MAX_LINES + verticalPadding + verticalBorder);
+	const width = styles.width;
+	const geometry = [width, styles.fontFamily, styles.fontWeight, styles.letterSpacing, fontSize, lineHeight,
+		styles.paddingLeft, styles.paddingRight, styles.borderLeftWidth, styles.borderRightWidth, verticalPadding, verticalBorder].join("|");
+	const previous = composerMeasurements.get(el);
+	// ResizeObserver and session commits can remeasure the same draft. Resetting
+	// its height on those calls forces a synchronous layout in scrollHeight.
+	if (previous?.geometry === geometry && previous.value === el.value && previous.placeholder === el.placeholder) return minHeight;
 	const selectionStart = el.selectionStart;
 	const selectionEnd = el.selectionEnd;
 	const previousHeight = el.style.height;
 	const previousOverflowY = el.style.overflowY;
 
-	// Reset before measuring so shrinking after delete/cut/undo is symmetrical
-	// with growth. scrollHeight is the browser's actual wrapped-text height.
-	el.style.height = "auto";
-	const contentHeight = el.scrollHeight + verticalBorder;
+	// Fast path when the draft is empty and already pinned to the single-line
+	// floor: width changes during window dragging cannot change empty wrapped
+	// height, so skip resetting height to "auto" and reading scrollHeight.
+	if (
+		el.value === ""
+		&& previous
+		&& previous.value === ""
+		&& previous.placeholder === el.placeholder
+		&& previous.height === minHeight
+		&& previousHeight === `${minHeight}px`
+		&& previousOverflowY === "hidden"
+	) {
+		composerMeasurements.set(el, { value: "", placeholder: el.placeholder, geometry, height: minHeight });
+		return minHeight;
+	}
+
+	// Fast path while typing forward: when the draft only grew and layout
+	// geometry is unchanged, read scrollHeight directly without resetting
+	// height to "auto" (which forces a synchronous document reflow on every
+	// keystroke). Only reset to "auto" when shrinking or geometry changed.
+	const isGrowingSameGeometry = Boolean(
+		previous
+		&& previous.geometry === geometry
+		&& previous.placeholder === el.placeholder
+		&& el.value.length > previous.value.length
+		&& previousHeight === `${previous.height}px`,
+	);
+	let contentHeight: number;
+	if (isGrowingSameGeometry && previous) {
+		const measured = el.scrollHeight + verticalBorder;
+		if (measured <= previous.height) {
+			composerMeasurements.set(el, { value: el.value, placeholder: el.placeholder, geometry, height: previous.height });
+			return minHeight;
+		}
+		contentHeight = measured;
+	} else {
+		// Reset before measuring so shrinking after delete/cut/undo is symmetrical
+		// with growth. scrollHeight is the browser's actual wrapped-text height.
+		el.style.height = "auto";
+		contentHeight = el.scrollHeight + verticalBorder;
+	}
 	const nextHeight = Math.max(minHeight, Math.min(contentHeight, maxHeight));
 	const nextHeightStyle = `${nextHeight}px`;
 	const nextOverflowY = contentHeight > maxHeight ? "auto" : "hidden";
@@ -106,6 +152,11 @@ export function resizeComposerTextarea(el: HTMLTextAreaElement): number {
 	el.style.height = nextHeightStyle;
 	el.style.overflowY = nextOverflowY;
 	el.style.overflowX = "hidden";
+	if (parseCssPixels(width) > 0 && contentHeight > verticalBorder) {
+		composerMeasurements.set(el, { value: el.value, placeholder: el.placeholder, geometry, height: nextHeight });
+	} else {
+		composerMeasurements.delete(el);
+	}
 
 	// Re-applying the existing selection lets the browser keep the caret in
 	// view after the textarea changes between intrinsic and scrollable height.

@@ -4,8 +4,10 @@ import type { WikiPageFrontmatter, WikiPageType } from "../../types/wiki.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { normalizeMarkdownMath } from "../../utils/markdown-math.js";
 import { useStoreSnapshot } from "../hooks.js";
-import "@earendil-works/pi-web-ui";
-import { Spinner } from "../ui/Spinner.js";
+import {
+	Spinner,
+	Button,
+} from "../ui/index.js";
 import { LazyMarkdownEditor } from "../LazyMarkdownEditor.js";
 
 function typeColor(type?: WikiPageType): string {
@@ -63,7 +65,7 @@ function FrontmatterHeader({ frontmatter }: { frontmatter: WikiPageFrontmatter }
 	);
 }
 
-export function PageView() {
+export function PageView({ sidebarCollapsed = false }: { sidebarCollapsed?: boolean } = {}) {
 	const { t } = useTranslation();
 	const state = useStoreSnapshot(notebookStore, () => ({
 		currentPage: notebookStore.currentPage,
@@ -81,7 +83,11 @@ export function PageView() {
 		);
 	}
 	if (!state.currentPage || !parsed) {
-		return <div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">{t("notebook.page.empty")}</div>;
+		return (
+			<div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">
+				{t(sidebarCollapsed ? "notebook.page.emptyCollapsed" : "notebook.page.empty")}
+			</div>
+		);
 	}
 
 	if (state.isEditing) {
@@ -95,12 +101,12 @@ export function PageView() {
 					/>
 				</div>
 				<div className="flex gap-2 border-t border-[var(--inno-border)] p-3">
-					<button className="rounded-md inno-primary-button px-3 py-1.5 text-sm text-white" onClick={() => void notebookStore.savePage()}>
+					<Button variant="primary" size="sm" onClick={() => void notebookStore.savePage()}>
 						{t("common.save")}
-					</button>
-					<button className="rounded-md bg-[var(--inno-surface-muted)] px-3 py-1.5 text-sm text-[var(--inno-text-muted)] hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]" onClick={() => notebookStore.cancelEditing()}>
+					</Button>
+					<Button variant="secondary" size="sm" onClick={() => notebookStore.cancelEditing()}>
 						{t("common.cancel")}
-					</button>
+					</Button>
 				</div>
 			</div>
 		);
@@ -109,16 +115,16 @@ export function PageView() {
 	return (
 		<div className="flex h-full flex-col">
 			{parsed.frontmatter ? <FrontmatterHeader frontmatter={parsed.frontmatter} /> : null}
-			<div className="min-h-0 flex-1 overflow-y-auto p-4">
+			<div className="inno-stable-scroll min-h-0 flex-1 overflow-y-auto p-4">
 				<markdown-artifact content={normalizeMarkdownMath(parsed.body)} />
 			</div>
 			<div className="flex gap-2 border-t border-[var(--inno-border)] p-3">
-				<button className="rounded-md inno-primary-button px-3 py-1.5 text-sm text-white" onClick={() => notebookStore.startEditing()}>
+				<Button variant="primary" size="sm" onClick={() => notebookStore.startEditing()}>
 					{t("common.edit")}
-				</button>
-				<button className="rounded-md bg-[var(--inno-surface-muted)] px-3 py-1.5 text-sm text-[var(--inno-text-muted)] hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]" onClick={() => notebookStore.setView("graph")}>
+				</Button>
+				<Button variant="secondary" size="sm" onClick={() => notebookStore.setView("graph")}>
 					{t("notebook.page.backToGraph")}
-				</button>
+				</Button>
 			</div>
 		</div>
 	);

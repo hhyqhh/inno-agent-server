@@ -16,6 +16,7 @@ interface WorkspacesStoreEvents {
 class WorkspacesStoreImpl extends EventEmitter<WorkspacesStoreEvents> {
 	workspaces: WorkspaceMeta[] = [];
 	isLoading = false;
+	hasLoaded = false;
 	error = "";
 
 	get nonTemp(): WorkspaceMeta[] {
@@ -36,6 +37,7 @@ class WorkspacesStoreImpl extends EventEmitter<WorkspacesStoreEvents> {
 			this.error = err instanceof Error ? err.message : "Failed to load workspaces";
 		} finally {
 			this.isLoading = false;
+			this.hasLoaded = true;
 			this.emit("change", undefined);
 		}
 	}

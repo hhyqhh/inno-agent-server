@@ -1,4 +1,4 @@
-import { Component, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Component, memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { normalizeMarkdownMathForStreamdown } from "../utils/markdown-math.js";
 import { wrapRawSvgBlocks } from "../utils/markdown-svg.js";
 import {
@@ -9,6 +9,7 @@ import {
 import { settingsStore } from "../stores/settings-store.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { MarkdownRuntime, type MarkdownRuntimeProps } from "./MarkdownRuntime.js";
+import { MarkdownRelativeLinkContext, type MarkdownRelativeLinkHandler } from "./markdown/EnhancedLink.js";
 import { recoverFromDynamicImportError } from "../utils/dynamic-import-recovery.js";
 import { useTranslation } from "react-i18next";
 
@@ -20,6 +21,10 @@ export interface MarkdownArtifactProps {
 	animate?: boolean;
 	/** Compact surfaces (thinking/question cards) hide heavy block controls. */
 	compact?: boolean;
+	/** Use native code elements for fences in compact trace details. */
+	plainCode?: boolean;
+	/** Optional handler for relative Markdown links (e.g. navigating between skill docs). */
+	relativeLinks?: MarkdownRelativeLinkHandler;
 	className?: string;
 }
 
@@ -67,6 +72,19 @@ function isClosingFence(line: string, openingMarker: string): boolean {
  * examples keep their original semantics.
  */
 function unwrapRedundantEChartsFence(source: string): string {
+	// Fast O(1) guard: 99%+ of replies do not start with a generic markdown fence.
+	// Checking the first non-whitespace character avoids splitting the whole
+	// streaming document into lines on every 40ms chunk.
+	let probe = 0;
+	while (probe < source.length) {
+		const code = source.charCodeAt(probe);
+		if (code !== 32 && code !== 9 && code !== 10 && code !== 13) break;
+		probe += 1;
+	}
+	if (probe >= source.length) return source;
+	const firstChar = source[probe];
+	if (firstChar !== "`" && firstChar !== "~") return source;
+
 	// A single pass is sufficient: the unwrapped result is itself an
 	// echarts/json fence, which is not in REDUNDANT_FENCE_LANGUAGES, so a
 	// second attempt could never match again.
@@ -183,18 +201,22 @@ class MarkdownErrorBoundary extends Component<MarkdownErrorBoundaryProps, Markdo
 	}
 }
 
-export function MarkdownArtifact({ content, streaming = false, animate, compact = false, className }: MarkdownArtifactProps) {
+export const MarkdownArtifact = memo(function MarkdownArtifact({ content, streaming = false, animate, compact = false, plainCode = false, relativeLinks, className }: MarkdownArtifactProps) {
 	const mathSingleDollar = useStoreSnapshot(settingsStore, () => settingsStore.settings?.ui?.mathSingleDollar === true);
-	const unwrappedContent = useMemo(() => unwrapRedundantEChartsFence(wrapRawSvgBlocks(content)), [content]);
+	const skipStreamingWholeDocTransforms = streaming && content.length > MAX_STREAMING_TRANSFORM_LENGTH;
+	const unwrappedContent = useMemo(
+		() => skipStreamingWholeDocTransforms ? content : unwrapRedundantEChartsFence(wrapRawSvgBlocks(content)),
+		[content, skipStreamingWholeDocTransforms],
+	);
 	// Match Cherry Studio's long-stream guard: once a live answer is very large,
 	// skip whole-document transforms and leave incremental parsing to Streamdown.
 	const normalizedContent = useMemo(
-		() => streaming && unwrappedContent.length > MAX_STREAMING_TRANSFORM_LENGTH
+		() => skipStreamingWholeDocTransforms || (streaming && unwrappedContent.length > MAX_STREAMING_TRANSFORM_LENGTH)
 			? unwrappedContent
 			: normalizeMarkdownMathForStreamdown(unwrappedContent, { singleDollar: mathSingleDollar }),
-		[unwrappedContent, streaming, mathSingleDollar],
+		[unwrappedContent, streaming, mathSingleDollar, skipStreamingWholeDocTransforms],
 	);
-	const hasMermaid = hasMermaidFence(normalizedContent);
+	const hasMermaid = !plainCode && hasMermaidFence(normalizedContent);
 	const [mermaidRuntime, setMermaidRuntime] = useState(getMermaidMarkdownRuntime);
 	const [mermaidRuntimeFailed, setMermaidRuntimeFailed] = useState(false);
 	useEffect(() => {
@@ -217,6 +239,7 @@ export function MarkdownArtifact({ content, streaming = false, animate, compact 
 		streaming,
 		...(animate === undefined ? {} : { animate }),
 		compact,
+		plainCode,
 		className,
 	};
 	const resetKey = [
@@ -225,7 +248,7 @@ export function MarkdownArtifact({ content, streaming = false, animate, compact 
 		hasMermaid ? (mermaidRuntime ? "mermaid-ready" : mermaidRuntimeFailed ? "mermaid-failed" : "mermaid-loading") : "plain",
 	].join("\u0000");
 
-	return (
+	const body = (
 		<MarkdownErrorBoundary key={resetKey} content={normalizedContent} className={className}>
 			{hasMermaid ? (
 				// Reserve the diagram height only in full mode; compact surfaces
@@ -244,4 +267,10 @@ export function MarkdownArtifact({ content, streaming = false, animate, compact 
 			)}
 		</MarkdownErrorBoundary>
 	);
-}
+
+	return relativeLinks ? (
+		<MarkdownRelativeLinkContext.Provider value={relativeLinks}>
+			{body}
+		</MarkdownRelativeLinkContext.Provider>
+	) : body;
+});

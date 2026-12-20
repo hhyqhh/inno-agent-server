@@ -1,34 +1,33 @@
-import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { useDragDropManager } from "react-dnd";
 import type { DragDropManager } from "dnd-core";
-import { Maximize2, Minimize2, Terminal as TerminalIcon } from "lucide-react";
+import { Maximize2, Minimize2 } from "lucide-react";
 import type { WorkspaceMode } from "../stores/app-store.js";
 import { getMaximumWorkspaceWidth, WORKSPACE_MAX_WIDTH, WORKSPACE_MIN_WIDTH, WORKSPACE_QUARTER_MIN_WIDTH } from "../stores/app-layout.js";
 import { appStore } from "../stores/app-store.js";
+import { sessionsStore } from "../stores/sessions-store.js";
 import { workspaceStore } from "../stores/workspace-store.js";
-import type { WorkspaceTreeNode } from "../types/workspace.js";
+import { createWebLogger } from "../utils/logger.js";
 import { useStoreSnapshot } from "./hooks.js";
 import { isDynamicImportError, recoverFromDynamicImportError } from "../utils/dynamic-import-recovery.js";
+import { Button, IconButton, TabPanel, Tooltip, WorkspacePanelSkeleton, getTabTriggerId } from "./ui/index.js";
+import { STREAMING_PREVIEW_TAB, WORKSPACE_PREVIEW_TABS_ID, WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
+
+const workspacePanelLogger = createWebLogger("workspace-panel");
 
 interface WorkspacePanelProps {
 	mode: WorkspaceMode;
-	width: number;
+	width?: number;
+	showFileTree?: boolean;
+	merged?: boolean;
+	conversationVisible?: boolean;
 	onModeChange(mode: WorkspaceMode): void;
 	onWidthChange(width: number): void;
+	onResizingChange?(resizing: boolean): void;
 	onPreviewFile(width: number): void | Promise<void>;
-}
-
-/** Total file (leaf) count in the workspace tree, for the panel header. */
-function countTreeFiles(nodes: WorkspaceTreeNode[] | undefined): number {
-	if (!nodes) return 0;
-	let count = 0;
-	for (const node of nodes) {
-		if (node.type === "file") count += 1;
-		else count += countTreeFiles(node.children);
-	}
-	return count;
 }
 
 interface WorkspaceResizeStart {
@@ -45,104 +44,93 @@ function clampResizeWidth(width: number, mode: WorkspaceMode, maxWidth: number):
 function waitForWindowLayoutToSettle(): Promise<void> {
 	if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") return Promise.resolve();
 	return new Promise((resolve) => {
-		window.requestAnimationFrame(() => {
-			window.requestAnimationFrame(() => resolve());
-		});
+		window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
 	});
 }
 
 class WorkspaceContentErrorBoundary extends Component<
-	{ resetKey: string; onRetry(): void; children: ReactNode },
+	{ resetKey: string; onRetry(): void; t: TFunction; inline?: boolean; children: ReactNode },
 	{ error: Error | null }
 > {
 	state: { error: Error | null } = { error: null };
 
-	static getDerivedStateFromError(error: Error) {
-		return { error };
-	}
+	static getDerivedStateFromError(error: Error) { return { error }; }
 
 	componentDidCatch(error: Error, info: ErrorInfo) {
 		if (recoverFromDynamicImportError(error)) return;
-		console.error("[workspace-panel] failed to render lazy content", error, info);
+		workspacePanelLogger.error("failed to render lazy content", error, info);
 	}
 
 	componentDidUpdate(prevProps: { resetKey: string }) {
-		if (prevProps.resetKey !== this.props.resetKey && this.state.error) {
-			this.setState({ error: null });
-		}
+		if (prevProps.resetKey !== this.props.resetKey && this.state.error) this.setState({ error: null });
 	}
 
 	render() {
-		if (this.state.error) {
-			return (
-				<div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
-					<div className="text-sm font-medium text-[var(--inno-text)]">Panel failed to load</div>
-					<div className="max-w-sm text-xs text-[var(--inno-text-muted)]">
-						Switch tabs or close and reopen the panel to try again.
-					</div>
-					{this.state.error.message ? (
-						<div className="max-w-sm break-words text-[10px] text-[var(--inno-danger)]">
-							{this.state.error.message}
-						</div>
-					) : null}
-					<button
-						type="button"
-						className="inno-primary-button rounded-md px-3 py-1.5 text-xs text-white"
-						onClick={() => {
-							// A failed dynamic import is cached by the browser for the
-							// current document. Re-mounting React.lazy with the same
-							// specifier only returns the same rejected module promise;
-							// reload the document so Vite can provide a fresh chunk graph.
-							if (isDynamicImportError(this.state.error)) {
-								window.location.reload();
-								return;
-							}
-							this.setState({ error: null });
-							this.props.onRetry();
-						}}
-					>
-						Retry panel
-					</button>
-					<button
-						type="button"
-						className="text-xs text-[var(--inno-text-muted)] underline underline-offset-2"
-						onClick={() => window.location.reload()}
-					>
-						Refresh page
-					</button>
-				</div>
-			);
-		}
-		return this.props.children;
+		if (!this.state.error) return this.props.children;
+		const { t, inline } = this.props;
+		const retry = () => {
+			if (isDynamicImportError(this.state.error)) {
+				window.location.reload();
+				return;
+			}
+			this.setState({ error: null });
+			this.props.onRetry();
+		};
+		if (inline) return (
+			<div className="flex min-w-0 flex-1 items-center gap-2 text-xs text-[var(--inno-danger)]">
+				<span className="truncate">{t("workspacePanel.loadFailed", "面板加载失败")}</span>
+				<Button variant="ghost" size="xs" shape="pill" onClick={retry}>{t("workspacePanel.retryPanel", "重试面板")}</Button>
+			</div>
+		);
+		return (
+			<div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+				<div className="text-sm font-medium text-[var(--inno-text)]">{t("workspacePanel.loadFailed", "面板加载失败")}</div>
+				<div className="max-w-sm text-xs text-[var(--inno-text-muted)]">{t("workspacePanel.loadFailedHint", "请切换标签页，或关闭后重新打开面板重试。")}</div>
+				{this.state.error.message ? <div className="max-w-sm break-words text-xs text-[var(--inno-danger)]">{this.state.error.message}</div> : null}
+				<Button variant="primary" size="xs" shape="pill" onClick={retry}>{t("workspacePanel.retryPanel", "重试面板")}</Button>
+				<Button variant="ghost" size="xs" className="underline underline-offset-2" onClick={() => window.location.reload()}>{t("workspacePanel.refreshPage", "刷新页面")}</Button>
+			</div>
+		);
 	}
 }
 
-function WorkspaceBrowserContent({ retryKey, onPreviewFile, dndManager }: { retryKey: number; onPreviewFile: WorkspacePanelProps["onPreviewFile"]; dndManager: DragDropManager }) {
+const WorkspaceBrowserContent = memo(function WorkspaceBrowserContent({ retryKey, onPreviewFile, dndManager, showFileTree }: {
+	retryKey: number;
+	onPreviewFile: WorkspacePanelProps["onPreviewFile"];
+	dndManager: DragDropManager;
+	showFileTree: boolean;
+}) {
 	const Browser = useMemo(
 		() => lazy(() => import("./WorkspaceBrowser.js").then((mod) => ({ default: mod.WorkspaceBrowser }))),
 		[retryKey],
 	);
 	return (
 		<Suspense fallback={<WorkspaceContentFallback />}>
-			<Browser onPreviewFile={onPreviewFile} dndManager={dndManager} />
+			<Browser variant={showFileTree ? "workspace" : "preview"} onPreviewFile={onPreviewFile} dndManager={dndManager} />
 		</Suspense>
 	);
-}
+});
 
-function WorkspaceContentFallback() {
-	return (
-		<div className="flex h-full items-center justify-center bg-[var(--inno-workspace-bg)] text-xs text-[var(--inno-text-muted)]">
-			Loading panel...
-		</div>
-	);
-}
+function WorkspaceContentFallback() { return <WorkspacePanelSkeleton />; }
 
-function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPreviewFile }: WorkspacePanelProps) {
+function WorkspacePanelContent({
+	mode,
+	width,
+	showFileTree = true,
+	merged = false,
+	conversationVisible = false,
+	onModeChange,
+	onWidthChange,
+	onResizingChange,
+	onPreviewFile,
+}: WorkspacePanelProps) {
 	const { t } = useTranslation();
 	const dndManager = useDragDropManager();
+	const resolvedWidth = width ?? appStore.workspaceWidth;
 	const [isResizing, setIsResizing] = useState(false);
 	const [resizeLimitReached, setResizeLimitReached] = useState(false);
 	const [resizePreviewWidth, setResizePreviewWidth] = useState<number | null>(null);
+	const panelRef = useRef<HTMLElement | null>(null);
 	const resizeStartRef = useRef<WorkspaceResizeStart | null>(null);
 	const resizePreviewWidthRef = useRef<number | null>(null);
 	const resizeMaxWidthRef = useRef(WORKSPACE_MAX_WIDTH);
@@ -151,39 +139,35 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 	const [hasOpenedWorkspace, setHasOpenedWorkspace] = useState(mode !== "collapsed");
 	const retryContent = useCallback(() => setContentRetryKey((key) => key + 1), []);
 
-	const fileCount = useStoreSnapshot(workspaceStore, () => countTreeFiles(workspaceStore.tree?.children));
+	useEffect(() => {
+		onResizingChange?.(isResizing);
+		return () => onResizingChange?.(false);
+	}, [isResizing, onResizingChange]);
+
+	const activePreview = useStoreSnapshot(workspaceStore, () => workspaceStore.streamingPreview ? STREAMING_PREVIEW_TAB : workspaceStore.activePreviewPath);
+	const activeSurface = useStoreSnapshot(workspaceStore, () => workspaceStore.activeSurface);
+	const activeWorkspaceId = useStoreSnapshot(workspaceStore, () => workspaceStore.activeWorkspaceId);
+	const hasOpenConversation = useStoreSnapshot(sessionsStore, () => Boolean(sessionsStore.currentSessionId) && !sessionsStore.isWelcomeView);
+	const conversationActive = merged && mode === "full" && activeSurface === "conversation" && hasOpenConversation;
+	const errorBoundaryResetKey = `${activeSurface}:${activeWorkspaceId ?? ""}:${activePreview ?? ""}:${contentRetryKey}`;
 
 	const commitResize = useCallback(async (nextWidth: number) => {
 		const generation = ++resizeCommitGenerationRef.current;
-		// A window resize can emit a second renderer resize event while the
-		// commit is pending. Commit after those fit passes settle so the
-		// requested workspace width is not overwritten by the old width.
 		await waitForWindowLayoutToSettle();
 		if (generation !== resizeCommitGenerationRef.current) return;
 		onWidthChange(nextWidth);
-	}, [mode, onWidthChange]);
+	}, [onWidthChange]);
 
 	useEffect(() => {
 		if (!isResizing) return;
-
 		const handlePointerMove = (event: PointerEvent) => {
 			const start = resizeStartRef.current;
 			if (!start || event.pointerId !== start.pointerId) return;
 			event.preventDefault();
 			const maxWidth = resizeMaxWidthRef.current;
-			const nextWidth = clampResizeWidth(
-				start.width + start.clientX - event.clientX,
-				mode,
-				resizeMaxWidthRef.current,
-			);
-			const directMaxWidth = Math.max(
-				start.width,
-				getMaximumWorkspaceWidth(window.innerWidth, appStore.sidebarCollapsed, mode),
-			);
+			const nextWidth = clampResizeWidth(start.width + start.clientX - event.clientX, mode, maxWidth);
+			const directMaxWidth = Math.max(start.width, getMaximumWorkspaceWidth(window.innerWidth, appStore.sidebarCollapsed, mode));
 			if (nextWidth <= directMaxWidth) {
-				// Keep the workspace attached to the pointer while the current
-				// window has room for it. The preview edge is only a fallback for
-				// widths that cannot be applied to the live layout yet.
 				resizePreviewWidthRef.current = null;
 				setResizeLimitReached(false);
 				setResizePreviewWidth(null);
@@ -216,10 +200,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 			finishResize(false);
 		};
 		const handleWindowBlur = () => finishResize(false);
-		const handleKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") finishResize(false);
-		};
-
+		const handleKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") finishResize(false); };
 		document.body.classList.add("workspace-resizing");
 		window.addEventListener("pointermove", handlePointerMove);
 		window.addEventListener("pointerup", handlePointerUp);
@@ -234,35 +215,24 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 			window.removeEventListener("blur", handleWindowBlur);
 			window.removeEventListener("keydown", handleKeyDown);
 		};
-	}, [commitResize, isResizing, mode]);
+	}, [commitResize, isResizing, mode, onWidthChange]);
 
-	// Keep the workspace browser mounted after its first open. Collapsing the
-	// panel should hide it, not restart its tree/preview lifecycle on reopen.
-	useEffect(() => {
-		if (mode !== "collapsed") setHasOpenedWorkspace(true);
-	}, [mode]);
+	useEffect(() => { if (mode !== "collapsed") setHasOpenedWorkspace(true); }, [mode]);
 
 	const startResize = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
+		if (event.button !== 0 || resizeStartRef.current) return;
 		event.preventDefault();
-		// Invalidate a previous asynchronous commit if the user starts another
-		// resize before a host-window expansion has finished.
 		resizeCommitGenerationRef.current += 1;
 		const layoutMaxWidth = getMaximumWorkspaceWidth(window.innerWidth, appStore.sidebarCollapsed, mode);
-		const startWidth = clampResizeWidth(width, mode, Math.max(width, layoutMaxWidth));
+		const startWidth = clampResizeWidth(resolvedWidth, mode, Math.max(resolvedWidth, layoutMaxWidth));
 		resizeMaxWidthRef.current = Math.max(startWidth, layoutMaxWidth);
-		resizeStartRef.current = {
-			pointerId: event.pointerId,
-			clientX: event.clientX,
-			width: startWidth,
-		};
+		resizeStartRef.current = { pointerId: event.pointerId, clientX: event.clientX, width: startWidth };
 		resizePreviewWidthRef.current = null;
 		setResizeLimitReached(false);
 		setResizePreviewWidth(null);
 		setIsResizing(true);
-		if (event.currentTarget.setPointerCapture) {
-			event.currentTarget.setPointerCapture(event.pointerId);
-		}
-	}, [mode, width]);
+		event.currentTarget.setPointerCapture?.(event.pointerId);
+	}, [mode, resolvedWidth]);
 
 	const collapsed = mode === "collapsed";
 	const shouldMountContent = hasOpenedWorkspace || !collapsed;
@@ -277,65 +247,81 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onPre
 		)
 		: null;
 	useEffect(() => () => {
-		if (dndManager.getMonitor().isDragging()) {
-			dndManager.getActions().endDrag();
-		}
+		if (dndManager.getMonitor().isDragging()) dndManager.getActions().endDrag();
 	}, [dndManager]);
 
 	return (
-		<aside className={`workspace-panel inno-workspace-scope relative flex h-full min-h-0 min-w-0 flex-col ${resizePreviewWidth !== null ? "workspace-resize-preview-active" : ""} ${collapsed ? "overflow-visible border-l-0 bg-transparent" : "overflow-hidden border-l border-[var(--inno-border)] bg-[var(--inno-workspace-bg)]"}`}>
+		<aside
+			ref={panelRef}
+			id="workspace-preview"
+			data-state={collapsed ? "closed" : "open"}
+			aria-hidden={collapsed || conversationActive || undefined}
+			inert={collapsed || conversationActive || undefined}
+			className={`workspace-panel inno-workspace-scope ${merged ? "workspace-panel--merged" : collapsed ? "" : "inno-desktop-panel-surface"} relative flex h-full min-h-0 min-w-0 flex-col ${resizePreviewWidth !== null ? "workspace-resize-preview-active" : ""} ${collapsed ? "overflow-visible border-l-0 bg-transparent" : "overflow-hidden border-l border-[var(--inno-border)] bg-[var(--inno-workspace-bg)]"}`}
+		>
 			{resizePreviewPortal}
 			{mode === "half" || mode === "quarter" ? (
-				<button
-					className="workspace-resize-handle"
-					aria-label={t("workspace.resize") ?? ""}
-					title={`${t("workspace.resize")} (${width}px)`}
-					onPointerDown={startResize}
-				/>
+				<Tooltip label={`${t("workspace.resize")} (${resolvedWidth}px)`} side="right" align="start" sideOffset={3} contentClassName="workspace-resize-tooltip">
+					<button
+						className="workspace-resize-handle"
+						role="separator"
+						aria-orientation="vertical"
+						aria-valuenow={resolvedWidth}
+						aria-valuemin={mode === "quarter" ? WORKSPACE_QUARTER_MIN_WIDTH : WORKSPACE_MIN_WIDTH}
+						aria-valuemax={getMaximumWorkspaceWidth(window.innerWidth, appStore.sidebarCollapsed, mode)}
+						aria-label={t("workspace.resize") ?? ""}
+						onPointerDown={startResize}
+						onKeyDown={(event) => {
+							const step = event.shiftKey ? 32 : 8;
+							if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+							event.preventDefault();
+							const next = resolvedWidth + (event.key === "ArrowLeft" ? step : -step);
+							onWidthChange(clampResizeWidth(next, mode, getMaximumWorkspaceWidth(window.innerWidth, appStore.sidebarCollapsed, mode)));
+						}}
+					/>
+				</Tooltip>
 			) : null}
 
-			{/* Panel header — mirrors the design mockup's artifact-panel head:
-			    title + file count on the left, chrome actions on the right. */}
-			<div className={`inno-workspace-header inno-workspace-panel-header flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-workspace-bg)] px-3.5 ${collapsed ? "hidden" : ""}`}>
-				<div className="min-w-0 flex items-baseline gap-1.5">
-					<span className="whitespace-nowrap text-[14.5px] font-semibold text-[var(--inno-text)]">{t("workspace.panelTitle")}</span>
-					<span className="whitespace-nowrap text-[11.5px] text-[var(--inno-text-subtle)]">{t("workspace.fileCount", { count: fileCount })}</span>
+			{!merged ? (
+				<div hidden={collapsed} className="inno-workspace-header inno-workspace-panel-header flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-workspace-bg)] px-3.5">
+					<WorkspaceContentErrorBoundary resetKey={`tabs:${errorBoundaryResetKey}`} onRetry={retryContent} t={t} inline>
+						<WorkspacePreviewTabs resizing={isResizing} />
+					</WorkspaceContentErrorBoundary>
+					<div className="inno-workspace-header-actions">
+						<IconButton
+							size="sm"
+							className={`inno-workspace-header-button inno-workspace-header-expand-button ${mode === "full" ? "is-active" : ""}`}
+							title={mode === "full" ? (t("workspace.half") ?? "") : (t("workspace.full") ?? "")}
+							aria-label={mode === "full" ? (t("workspace.half") ?? "") : (t("workspace.full") ?? "")}
+							aria-pressed={mode === "full"}
+							onClick={() => onModeChange(mode === "full" ? "half" : "full")}
+						>
+							{mode === "full" ? <Minimize2 size={15} strokeWidth={1.8} /> : <Maximize2 size={15} strokeWidth={1.8} />}
+						</IconButton>
+					</div>
 				</div>
-				<div className="inno-workspace-header-actions">
-					<button
-						type="button"
-						className={`inno-workspace-header-button ${mode === "full" ? "is-active" : ""} max-[960px]:hidden`}
-						title={mode === "full" ? (t("workspace.half") ?? "") : (t("workspace.full") ?? "")}
-						aria-label={mode === "full" ? (t("workspace.half") ?? "") : (t("workspace.full") ?? "")}
-						aria-pressed={mode === "full"}
-						onClick={() => onModeChange(mode === "full" ? "half" : "full")}
-					>
-						{mode === "full" ? <Minimize2 size={15} strokeWidth={1.8} /> : <Maximize2 size={15} strokeWidth={1.8} />}
-					</button>
-					<span className="inno-workspace-header-toggle-slot" aria-hidden="true" />
-				</div>
-			</div>
+			) : null}
 
-			<div
-				className={`flex-1 min-h-0 overflow-hidden bg-[var(--inno-workspace-bg)] ${collapsed ? "hidden" : ""}`}
+			<TabPanel
+				id={`${WORKSPACE_PREVIEW_TABS_ID}-panel`}
+				labelledBy={activePreview ? getTabTriggerId(WORKSPACE_PREVIEW_TABS_ID, activePreview) : undefined}
+				aria-label={activePreview ? undefined : t("files.previewTabs")}
+				aria-hidden={conversationVisible || undefined}
+				inert={conversationVisible || undefined}
+				className="min-h-0 flex-1 overflow-hidden bg-[var(--inno-workspace-bg)]"
 			>
 				{shouldMountContent ? (
-					<WorkspaceContentErrorBoundary resetKey={`preview:${contentRetryKey}`} onRetry={retryContent}>
+					<WorkspaceContentErrorBoundary resetKey={errorBoundaryResetKey} onRetry={retryContent} t={t}>
 						<Suspense fallback={<WorkspaceContentFallback />}>
-							<WorkspaceBrowserContent retryKey={contentRetryKey} onPreviewFile={onPreviewFile} dndManager={dndManager} />
+							<WorkspaceBrowserContent retryKey={contentRetryKey} onPreviewFile={onPreviewFile} dndManager={dndManager} showFileTree={showFileTree} />
 						</Suspense>
 					</WorkspaceContentErrorBoundary>
 				) : null}
-			</div>
+			</TabPanel>
 		</aside>
 	);
 }
 
-/**
- * The application owns one HTML5 drag-drop provider around the whole layout.
- * Keeping the manager above both the workspace panel and workbench prevents a
- * page transition from briefly registering two HTML5 backends on document.
- */
-export function WorkspacePanel(props: WorkspacePanelProps) {
+export const WorkspacePanel = memo(function WorkspacePanel(props: WorkspacePanelProps) {
 	return <WorkspacePanelContent {...props} />;
-}
+});

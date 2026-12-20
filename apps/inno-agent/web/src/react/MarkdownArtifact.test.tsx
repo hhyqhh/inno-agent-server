@@ -1,9 +1,19 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MarkdownArtifact } from "./MarkdownArtifact.js";
+import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { isEnhancedCodeLanguage } from "./MarkdownRuntime.js";
 import { settingsStore } from "../stores/settings-store.js";
+
+const echartsSetOption = vi.hoisted(() => vi.fn());
+vi.mock("echarts", () => ({
+	init: () => ({
+		setOption: echartsSetOption,
+		resize: vi.fn(),
+		dispose: vi.fn(),
+	}),
+}));
 
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({
@@ -15,7 +25,10 @@ vi.mock("react-i18next", () => ({
 	}),
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	echartsSetOption.mockClear();
+});
 
 describe("MarkdownArtifact", () => {
 	it("renders the high-value response formats on one surface", async () => {
@@ -59,6 +72,40 @@ describe("MarkdownArtifact", () => {
 
 		expect(container.querySelector('[data-inno-code-block]')).not.toBeNull();
 		expect(container.querySelector(".inno-markdown-code-fallback")).toBeNull();
+	});
+
+	it("opens only one tools menu for a fullscreen Mermaid diagram", async () => {
+		const { getByRole } = render(<MarkdownArtifact content={"```mermaid\nflowchart LR\nA --> B\n```"} />);
+		await waitFor(() => expect(getByRole("button", { name: "更多" })).not.toBeNull());
+		fireEvent.pointerDown(getByRole("button", { name: "更多" }), { button: 0, pointerType: "mouse" });
+		fireEvent.click(getByRole("menuitem", { name: "全屏查看" }));
+		const dialog = getByRole("dialog", { name: "Mermaid 全屏查看" });
+		fireEvent.pointerDown(dialog.querySelector<HTMLButtonElement>('button[aria-label="更多"]')!, { button: 0, pointerType: "mouse" });
+		expect(document.querySelectorAll('[role="menu"]')).toHaveLength(1);
+		expect(getByRole("menu").textContent).not.toContain("全屏查看");
+	});
+
+	it("uses one language header in fullscreen and restores the inline code on exit", async () => {
+		const { container, getByRole } = render(<MarkdownArtifact content={"```python\nprint(1)\n```"} />);
+		await waitFor(() => expect(container.querySelector('[data-inno-code-block]')).not.toBeNull());
+		fireEvent.pointerDown(getByRole("button", { name: "更多" }), { button: 0, pointerType: "mouse" });
+		fireEvent.click(getByRole("menuitem", { name: "全屏查看" }));
+		const dialog = getByRole("dialog", { name: "代码全屏查看" });
+		expect(dialog.querySelector(".inno-markdown-fullscreen-title")?.textContent).toBe("python");
+		expect(dialog.querySelector('[data-streamdown="code-block-header"]')).toBeNull();
+		expect(dialog.querySelector('.inno-code-fullscreen [data-inno-code-body]')?.textContent).toContain("print(1)");
+		// The server build intentionally has no Python execution terminal.
+		expect(dialog.querySelector('button[aria-label="运行代码"]')).toBeNull();
+		fireEvent.pointerDown(dialog.querySelector<HTMLButtonElement>('button[aria-label="更多"]')!, { button: 0, pointerType: "mouse" });
+		expect(document.querySelectorAll('[role="menu"]')).toHaveLength(1);
+		expect(document.querySelector('[role="menu"]')?.textContent).not.toContain("全屏查看");
+		fireEvent.keyDown(document, { key: "Escape" });
+		// Escape also exits the fullscreen viewer. Reopen to exercise its button.
+		fireEvent.pointerDown(getByRole("button", { name: "更多" }), { button: 0, pointerType: "mouse" });
+		fireEvent.click(getByRole("menuitem", { name: "全屏查看" }));
+		fireEvent.click(getByRole("dialog").querySelector<HTMLButtonElement>('button[aria-label="退出全屏"]')!);
+		expect(container.querySelector('[data-streamdown="code-block-header"]')?.textContent).toContain("python");
+		expect(container.querySelector('[data-inno-code-body]')?.textContent).toContain("print(1)");
 	});
 
 	it("keeps an HTML artifact when it is followed by an SVG artifact", async () => {
@@ -133,13 +180,13 @@ describe("MarkdownArtifact", () => {
 		});
 	});
 
-	it("animates a provider chunk character by character", async () => {
-		const { container } = render(<MarkdownArtifact content="AB" streaming />);
+	it("animates a provider chunk by word instead of splitting every character", async () => {
+		const { container } = render(<MarkdownArtifact content="Hello world" streaming />);
 
 		await waitFor(() => {
-			const animatedCharacters = Array.from(container.querySelectorAll("span[data-sd-animate]"))
+			const animatedWords = Array.from(container.querySelectorAll("span[data-sd-animate]"))
 				.map((node) => node.textContent);
-			expect(animatedCharacters).toEqual(["A", "B"]);
+			expect(animatedWords).toEqual(["Hello ", "world"]);
 		});
 	});
 
@@ -170,18 +217,19 @@ describe("MarkdownArtifact", () => {
 		expect(frame?.getAttribute("srcdoc")).toContain("Content-Security-Policy");
 		expect(frame?.getAttribute("srcdoc")).not.toContain("http-equiv=\"refresh\"");
 		expect(container.textContent).toContain("课程卡片");
-		expect(getByRole("tab", { name: "预览" })).not.toBeNull();
-		expect(getByRole("tab", { name: "预览" }).querySelector(".inno-markdown-toolbar-button-label")?.textContent).toBe("预览");
-		expect(getByRole("tab", { name: "查看源码" }).querySelector(".inno-markdown-toolbar-button-label")?.textContent).toBe("查看源码");
-		expect(queryByRole("tab", { name: "分屏查看" })).toBeNull();
+		expect(getByRole("radio", { name: "预览" })).not.toBeNull();
+		expect(getByRole("radio", { name: "预览" }).querySelector(".inno-markdown-toolbar-button-label")?.textContent).toBe("预览");
+		expect(getByRole("radio", { name: "查看源码" }).querySelector(".inno-markdown-toolbar-button-label")?.textContent).toBe("查看源码");
+		expect(queryByRole("radio", { name: "分屏查看" })).toBeNull();
 		expect(getByRole("button", { name: "复制源码" }).querySelector(".inno-markdown-toolbar-button-label")?.textContent).toBe("复制源码");
 		expect(getByRole("button", { name: "更多" }).querySelector(".inno-markdown-toolbar-button-label")?.textContent).toBe("更多");
 		const enableInteractiveButton = getByRole("button", { name: "启用交互预览" });
 		expect(enableInteractiveButton.closest("[data-inno-markdown-toolbar]")).not.toBeNull();
-		expect(enableInteractiveButton.getAttribute("title")).toContain("受限沙盒");
+		fireEvent.pointerMove(enableInteractiveButton, { clientX: 1, clientY: 1, pointerType: "mouse" });
+		await waitFor(() => expect(getByRole("tooltip").textContent).toContain("受限沙盒"));
 		fireEvent.click(enableInteractiveButton);
 		expect(getByRole("button", { name: "重置交互预览" })).not.toBeNull();
-		fireEvent.click(getByRole("button", { name: "更多" }));
+		fireEvent.pointerDown(getByRole("button", { name: "更多" }), { button: 0, pointerType: "mouse" });
 		expect(getByRole("menuitem", { name: "分屏查看" })).not.toBeNull();
 		expect(getByRole("menuitem", { name: "全屏查看" })).not.toBeNull();
 		expect(container.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
@@ -234,6 +282,46 @@ describe("MarkdownArtifact", () => {
 		});
 	});
 
+	it("sanitizes ECharts tooltip HTML and CSS before applying the option", async () => {
+		const option = {
+			tooltip: { renderMode: "html", extraCssText: "position:fixed;inset:0", formatter: "<b>{b}</b>" },
+			xAxis: { type: "category", data: ["A"] },
+			yAxis: {},
+			series: [{ type: "bar", data: [1], tooltip: { renderMode: "html", extraCssText: "color:red", formatter: "<i>{c}</i>" } }],
+		};
+		render(<MarkdownArtifact content={["```echarts", JSON.stringify(option), "```"].join("\n")} />);
+
+		await waitFor(() => expect(echartsSetOption).toHaveBeenCalled());
+		const applied = echartsSetOption.mock.calls.at(-1)?.[0] as {
+			tooltip: Record<string, unknown>;
+			series: Array<{ tooltip: Record<string, unknown> }>;
+		};
+		expect(applied.tooltip).toMatchObject({ renderMode: "richText", formatter: "{b}" });
+		expect(applied.tooltip).not.toHaveProperty("extraCssText");
+		expect(applied.series[0]?.tooltip).toMatchObject({ renderMode: "richText", formatter: "{c}" });
+		expect(applied.series[0]?.tooltip).not.toHaveProperty("extraCssText");
+	});
+
+	it.each(["https://attacker.example/a.svg", "blob:https://example.com/id", "/api/session", "data:image/svg+xml;base64,PHN2Zz4="])(
+		"rejects ECharts options containing unsafe resource URL %s",
+		async (url) => {
+			const option = { series: [{ type: "bar", data: [1], label: { formatter: url } }] };
+			const { container } = render(<MarkdownArtifact content={["```echarts", JSON.stringify(option), "```"].join("\n")} />);
+
+			await waitFor(() => expect(container.textContent).toContain("图表配置包含不安全的外部资源地址"));
+			expect(echartsSetOption).not.toHaveBeenCalled();
+		},
+	);
+
+	it("fails closed for ECharts options nested beyond the depth guard", async () => {
+		let nested: Record<string, unknown> = { value: "safe" };
+		for (let depth = 0; depth < 34; depth += 1) nested = { nested };
+		const { container } = render(<MarkdownArtifact content={["```echarts", JSON.stringify({ series: [nested] }), "```"].join("\n")} />);
+
+		await waitFor(() => expect(container.textContent).toContain("图表配置包含不安全的外部资源地址"));
+		expect(echartsSetOption).not.toHaveBeenCalled();
+	});
+
 	it("does not let the generic code renderer intercept Mermaid diagrams", () => {
 		expect(isEnhancedCodeLanguage("mermaid")).toBe(false);
 		expect(isEnhancedCodeLanguage("typescript")).toBe(true);
@@ -255,16 +343,16 @@ describe("MarkdownArtifact", () => {
 		await waitFor(() => {
 			expect(container.querySelector(".inno-mermaid-suspense-placeholder")).toBeNull();
 			expect(container.querySelector("[data-inno-mermaid-preview]")).not.toBeNull();
-			expect(getByRole("tab", { name: "图表" })).not.toBeNull();
+			expect(getByRole("radio", { name: "图表" })).not.toBeNull();
 			expect(getByRole("button", { name: "复制代码" })).not.toBeNull();
 			expect(getByRole("button", { name: "重置视图" })).not.toBeNull();
 		}, { timeout: 5000 });
-		fireEvent.click(getByRole("tab", { name: "代码" }));
+		fireEvent.click(getByRole("radio", { name: "代码" }));
 		expect(container.querySelector("[data-inno-mermaid-source]")).not.toBeNull();
 		expect(getByRole("button", { name: "缩小" })).toHaveProperty("disabled", true);
 		expect(getByRole("button", { name: "放大" })).toHaveProperty("disabled", true);
 		expect(getByRole("button", { name: "重置视图" })).toHaveProperty("disabled", true);
-		fireEvent.click(getByRole("tab", { name: "图表" }));
+		fireEvent.click(getByRole("radio", { name: "图表" }));
 		expect(getByRole("button", { name: "缩小" })).toHaveProperty("disabled", false);
 		expect(getByRole("button", { name: "放大" })).toHaveProperty("disabled", false);
 		expect(container.textContent).toContain("图示如下");
@@ -314,6 +402,11 @@ describe("MarkdownArtifact", () => {
 			const source = ["```plantuml", "@startuml", "Alice -> Bob: hello", "@enduml", "```"].join("\n");
 			const { container, getByRole } = render(<MarkdownArtifact content={source} />);
 
+			// Must NOT transmit diagram source to public plantuml.com before explicit consent.
+			await waitFor(() => expect(getByRole("button", { name: "发送并渲染 PlantUML" })).toBeTruthy());
+			expect(fetchMock).not.toHaveBeenCalled();
+			fireEvent.click(getByRole("button", { name: "发送并渲染 PlantUML" }));
+
 			await waitFor(() => expect(container.querySelector('[data-inno-artifact="plantuml"] .inno-markdown-svg-preview')).not.toBeNull());
 			const preview = container.querySelector<HTMLElement>('[data-inno-artifact="plantuml"] .inno-markdown-svg-preview')!;
 			const frame = container.querySelector<HTMLIFrameElement>('[data-inno-artifact="plantuml"] iframe')!;
@@ -340,7 +433,7 @@ describe("MarkdownArtifact", () => {
 			fireEvent.pointerUp(panSurface, { pointerId: 1, clientX: 140, clientY: 130 });
 			fireEvent.click(getByRole("button", { name: "重置视图" }));
 			await waitFor(() => expect(container.querySelector<HTMLIFrameElement>('[data-inno-artifact="plantuml"] iframe')?.style.transform).toBe(""));
-			fireEvent.click(getByRole("button", { name: "更多" }));
+			fireEvent.pointerDown(getByRole("button", { name: "更多" }), { button: 0, pointerType: "mouse" });
 			fireEvent.click(getByRole("menuitem", { name: "全屏查看" }));
 			const fullscreenDialog = getByRole("dialog");
 			await waitFor(() => expect(fullscreenDialog.querySelector("iframe")).not.toBeNull());
@@ -377,12 +470,12 @@ describe("MarkdownArtifact", () => {
 		expect(headings[1]?.id).toMatch(/^inno-.+-价格-2$/);
 	});
 
-	it("shows source context and asks before opening an external link", () => {
+	it("shows source context and asks before opening an external link", async () => {
 		const open = vi.spyOn(window, "open").mockImplementation(() => null);
 		const { getByRole, getByText } = render(<MarkdownArtifact content="[参考来源](https://example.com/article)" />);
 		const link = getByRole("link", { name: "参考来源" });
-		fireEvent.mouseEnter(link.parentElement!);
-		expect(getByRole("tooltip").textContent).toContain("example.com");
+		fireEvent.pointerMove(link, { clientX: 1, clientY: 1, pointerType: "mouse" });
+		await waitFor(() => expect(getByRole("tooltip").textContent).toContain("example.com"));
 		fireEvent.click(link);
 		expect(open).not.toHaveBeenCalled();
 		expect(getByRole("dialog", { name: "打开外部链接确认" })).not.toBeNull();
@@ -391,23 +484,42 @@ describe("MarkdownArtifact", () => {
 		open.mockRestore();
 	});
 
+	it("resolves scoped relative links with path tooltips and an explicit open handler", async () => {
+		const onOpen = vi.fn();
+		const { getByRole } = render(
+			<MarkdownArtifact
+				content="[输入规范](references/input-schema.md)"
+				relativeLinks={{
+					resolve: (href) => href === "references/input-schema.md" ? "skills/demo/references/input-schema.md" : null,
+					onOpen,
+				}}
+			/>,
+		);
+		const link = getByRole("link", { name: "输入规范" });
+		expect(link.getAttribute("href")).toBe(`#${encodeURIComponent("skills/demo/references/input-schema.md")}`);
+		fireEvent.pointerMove(link, { clientX: 1, clientY: 1, pointerType: "mouse" });
+		await waitFor(() => expect(getByRole("tooltip").textContent).toContain("skills/demo/references/input-schema.md"));
+		fireEvent.click(link);
+		expect(onOpen).toHaveBeenCalledWith("skills/demo/references/input-schema.md", "references/input-schema.md");
+	});
+
 	it("adds rich-copy, Excel, and fullscreen actions to tables", async () => {
 		const { getByRole, queryByRole } = render(<MarkdownArtifact content={["| 项目 | 状态 |", "| --- | --- |", "| 表格 | 完成 |"].join("\n")} />);
 		const copyButton = getByRole("button", { name: "复制为富文本" });
 		const moreButton = getByRole("button", { name: "更多" });
 		expect(copyButton).not.toBeNull();
-		expect(copyButton.getAttribute("aria-pressed")).toBe("false");
-		expect(copyButton.getAttribute("title")).toBe("复制为富文本");
+		expect(copyButton.getAttribute("aria-pressed")).toBeNull();
+		expect(copyButton.getAttribute("title")).toBeNull();
 		expect(moreButton.getAttribute("aria-haspopup")).toBe("menu");
 		expect(moreButton.getAttribute("aria-expanded")).toBe("false");
 		expect(queryByRole("menuitem", { name: "导出 Excel" })).toBeNull();
-		fireEvent.click(moreButton);
-		await waitFor(() => expect(document.activeElement?.getAttribute("role")).toBe("menuitem"));
+		fireEvent.pointerDown(moreButton, { button: 0, pointerType: "mouse" });
+		await waitFor(() => expect(moreButton.getAttribute("aria-expanded")).toBe("true"));
 		expect(getByRole("menuitem", { name: "导出 Excel" })).not.toBeNull();
 		expect(getByRole("menuitem", { name: "全屏查看表格" })).not.toBeNull();
 		fireEvent.keyDown(document, { key: "Escape" });
 		expect(queryByRole("menu")).toBeNull();
-		fireEvent.click(moreButton);
+		fireEvent.pointerDown(moreButton, { button: 0, pointerType: "mouse" });
 		fireEvent.click(getByRole("menuitem", { name: "全屏查看表格" }));
 		expect(getByRole("dialog", { name: "表格全屏查看" })).not.toBeNull();
 		expect(getByRole("dialog", { name: "表格全屏查看" }).querySelector(".inno-markdown-toolbar-button-label")?.textContent).toBe("复制为富文本");
@@ -444,5 +556,13 @@ describe("MarkdownArtifact", () => {
 		const citation = getByRole("link", { name: "引用 1：example.com" });
 		expect(citation.textContent).toBe("1");
 		expect(citation.className).toContain("rounded-full");
+	});
+
+	it("avoids external favicon fetches on hover and disables non-http(s) link targets", () => {
+		const { container, getByRole } = render(<MarkdownArtifact content={'[合法链接](https://example.com/ok) [危险](javascript:alert(1))'} />);
+		const link = getByRole("link", { name: "合法链接" });
+		fireEvent.mouseEnter(link);
+		expect(container.querySelector("img")).toBeNull();
+		expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
 	});
 });

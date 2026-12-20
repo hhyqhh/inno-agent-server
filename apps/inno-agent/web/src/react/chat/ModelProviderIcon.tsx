@@ -1,11 +1,19 @@
 import { findPreset } from "../settings/provider-presets.js";
+import { BrandIcon } from "../settings/BrandIcon.js";
+import { vendorIconForModel } from "../settings/vendor-icons.js";
 
-/** Brand asset when one exists; otherwise a recognizable custom AI mark. */
-export function ModelProviderIcon({ provider, size = 16 }: { provider: string; size?: number }) {
-	const preset = findPreset(provider);
-	if (preset?.iconSrc) {
-		return <img src={preset.iconSrc} alt="" aria-hidden="true" className="shrink-0 rounded object-contain" style={{ width: size, height: size }} />;
-	}
+/**
+ * Icon for a model. The provider's own brand mark comes first; a provider
+ * without one (a custom endpoint) shows the mark of the vendor the model id
+ * belongs to; a model nobody recognizes falls back to the robot mark.
+ */
+export function ModelProviderIcon({ provider, baseUrl, modelId, size = 16 }: { provider: string; baseUrl?: string; modelId?: string; size?: number }) {
+	const preset = findPreset(provider, baseUrl);
+	const providerIcon = preset?.iconSrc ? { src: preset.iconSrc, darkSrc: preset.iconDarkSrc } : undefined;
+	const icon = preset
+		? (preset.preferModelIcon ? (vendorIconForModel(modelId) ?? providerIcon) : providerIcon)
+		: vendorIconForModel(modelId);
+	if (icon) return <BrandIcon icon={icon} size={size} />;
 	if (preset) return null;
 	return (
 		<svg
@@ -14,7 +22,7 @@ export function ModelProviderIcon({ provider, size = 16 }: { provider: string; s
 			viewBox="0 0 18 18"
 			fill="none"
 			aria-hidden="true"
-			className="shrink-0"
+			className="inno-vendor-icon-fallback shrink-0"
 		>
 			<path d="M9 2.1v1.8" stroke="var(--inno-accent)" strokeWidth="1.15" strokeLinecap="round" />
 			<circle cx="9" cy="1.8" r="1.05" fill="var(--inno-accent)" />

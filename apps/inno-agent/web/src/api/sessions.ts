@@ -22,6 +22,8 @@ export interface SessionMeta {
 	hasTopic?: boolean;
 	/** True while an auto-generated preview is waiting for its richer summary. */
 	topicPendingUpgrade?: boolean;
+	/** True when this session has an unanswered persisted ask_user_question card. */
+	hasPendingQuestion?: boolean;
 }
 
 export interface PendingQuestionData {
@@ -73,9 +75,10 @@ export async function getSession(id: string): Promise<SessionDetail> {
 	return apiFetch<SessionDetail>(`/api/sessions/${encodeURIComponent(id)}`);
 }
 
-export async function activateSession(id: string): Promise<SessionActivationResult> {
+export async function activateSession(id: string, signal?: AbortSignal): Promise<SessionActivationResult> {
 	return apiFetch<SessionActivationResult>(`/api/sessions/${encodeURIComponent(id)}/activate`, {
 		method: "POST",
+		signal,
 	});
 }
 

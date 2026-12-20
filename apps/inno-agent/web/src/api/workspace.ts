@@ -1,5 +1,13 @@
-import { apiFetch, ApiError } from "./client.js";
-import type { PptxPreviewResult, WorkspaceFileDetail, WorkspaceTree, WorkspaceTreeNode } from "../types/workspace.js";
+import { apiFetch, apiFetchBlob, ApiError } from "./client.js";
+import { arrayBufferToBase64 } from "./uploads.js";
+import type { PptxPreviewResult, WorkspaceActivity, WorkspaceFileDetail, WorkspaceTree, WorkspaceTreeNode } from "../types/workspace.js";
+
+export interface WorkspaceOfficePreviewData {
+	name: string;
+	pageCount: number;
+	text: string;
+	pages: Array<{ pageNumber: number; text: string }>;
+}
 
 function qs(workspaceId?: string): string {
 	return workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : "";
@@ -13,11 +21,19 @@ export async function getWorkspaceTree(workspaceId?: string): Promise<WorkspaceT
 	return apiFetch<WorkspaceTree>(`/api/workspace/tree${qs(workspaceId)}`);
 }
 
+export async function getWorkspaceActivity(workspaceId?: string): Promise<WorkspaceActivity> {
+	return apiFetch<WorkspaceActivity>(`/api/workspace/activity${qs(workspaceId)}`);
+}
+
 export async function getWorkspaceFile(path: string, workspaceId?: string, forceText = false): Promise<WorkspaceFileDetail> {
 	const params = new URLSearchParams({ path: normalizeWorkspaceRelativePath(path) });
 	if (workspaceId) params.set("workspaceId", workspaceId);
 	if (forceText) params.set("forceText", "1");
 	return apiFetch<WorkspaceFileDetail>(`/api/workspace/file?${params.toString()}`);
+}
+
+export async function getWorkspaceOfficePreview(previewUrl: string): Promise<WorkspaceOfficePreviewData> {
+	return apiFetch<WorkspaceOfficePreviewData>(previewUrl);
 }
 
 export async function createWorkspaceItem(path: string, type: "file" | "directory", workspaceId?: string): Promise<WorkspaceTreeNode> {
@@ -218,9 +234,12 @@ export function normalizeWorkspaceRelativePath(path: string): string {
 
 // ---- HTML resource inlining for srcdoc previews ----
 // Relative URLs in srcdoc iframes resolve against the parent page, not the
-// file's workspace location. We inline CSS/JS so the preview is self-contained.
+// file's workspace location. We inline CSS/JS and stylesheet images so the
+// preview is self-contained and compatible with its data/blob-only CSP.
 
 const MAX_INLINE_BYTES = 512 * 1024;
+const MAX_INLINE_CSS_IMAGES = 16;
+const CSS_URL_RE = /url\(\s*(["']?)([^"')]+)\1\s*\)/gi;
 
 function isRelUrl(url: string): boolean {
   const t = url.trim();
@@ -253,17 +272,42 @@ function resolveRelPath(htmlFilePath: string, relativeRef: string): string {
   return segs.join("/");
 }
 
-function rewriteCssUrls(css: string, cssFilePath: string, wsId?: string): string {
+async function getWorkspaceImageDataUrl(path: string, wsId?: string): Promise<string | null> {
+  try {
+    const blob = await apiFetchBlob(workspaceFileUrl(path, wsId), MAX_INLINE_BYTES);
+    const mimeType = blob.type.toLowerCase();
+    if (blob.size === 0 || !/^image\/[a-z0-9.+-]+$/.test(mimeType)) return null;
+    return `data:${mimeType};base64,${arrayBufferToBase64(await blob.arrayBuffer())}`;
+  } catch {
+    return null;
+  }
+}
+
+async function inlineCssUrls(css: string, cssFilePath: string, wsId?: string): Promise<string> {
   // Known limitation: the [^"')]+ body cannot match a quoted URL containing
   // ")" — those are left untouched (relative, likely broken in preview).
-  return css.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi, (match, quote: string, ref: string) => {
+  const paths = new Set<string>();
+  for (const match of css.matchAll(CSS_URL_RE)) {
+    const ref = match[2].trim();
+    if (!isRelUrl(ref)) continue;
+    const { path } = splitResourceRef(ref);
+    if (path) paths.add(resolveRelPath(cssFilePath, path));
+  }
+  // Bound both individual responses and the number of requests a generated
+  // stylesheet can trigger. Assets beyond the cap remain untouched.
+  const imagePaths = [...paths].slice(0, MAX_INLINE_CSS_IMAGES);
+  const images = new Map(await Promise.all(imagePaths.map(async (path) =>
+    [path, await getWorkspaceImageDataUrl(path, wsId)] as const,
+  )));
+  return css.replace(CSS_URL_RE, (match, quote: string, ref: string) => {
     const trimmedRef = ref.trim();
     if (!isRelUrl(trimmedRef)) return match;
     const { path, hash } = splitResourceRef(trimmedRef);
     if (!path) return match;
-    const rawUrl = workspaceFileUrl(resolveRelPath(cssFilePath, path), wsId) + hash;
+    const dataUrl = images.get(resolveRelPath(cssFilePath, path));
+    if (!dataUrl) return match;
     const wrapper = quote || '"';
-    return `url(${wrapper}${rawUrl}${wrapper})`;
+    return `url(${wrapper}${dataUrl}${hash}${wrapper})`;
   });
 }
 
@@ -317,7 +361,7 @@ export async function inlineWorkspaceHtml(html: string, filePath: string, wsId?:
   for (const r of results) {
     if (r.content == null) continue;
     if (r.type === "css") {
-      const css = rewriteCssUrls(r.content, r.path, wsId);
+      const css = await inlineCssUrls(r.content, r.path, wsId);
       result = result.replace(r.tag, () => `<style>${css}</style>`);
     } else {
       const attrs = r.attrs;

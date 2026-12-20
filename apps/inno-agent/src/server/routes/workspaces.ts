@@ -58,6 +58,7 @@ import {
 	type WorkspaceSwitchFileAction,
 } from "../workspace-switch.js";
 import { decodeRouteParam, json, matchRoute, readBody } from "../http-helpers.js";
+import { getWorkspaceFileActivities } from "../workspace-activity-store.js";
 
 /**
  * Server-owned dependencies the workspace routes touch. `workspaceRegistry`
@@ -603,6 +604,54 @@ export async function handleWorkspacesRoutes(
 	};
 
 	// --- Workspace API ---
+	if (method === "GET" && url.split("?")[0] === "/api/workspace/activity") {
+		const workspaceId = readWorkspaceMeta!.id;
+		const workspaceRoot = workspaceRegistry.resolveWorkspaceDir(workspaceId) ?? "";
+		// The registry is a worker-local cache. Durable bindings are required here
+		// because read-only requests may be served by a worker that never adopted
+		// this workspace's sessions.
+		const sessionIds = await tenantStore.listWorkspaceSessionIds(requestTenant, workspaceId);
+		const activity = await Promise.all(sessionIds.map(async (sessionId) => {
+			if (!await ownsSession(sessionId)) {
+				logger.warn(
+					{ workspaceId, sessionId, tenantId: requestTenant.tenantId },
+					"skipping workspace activity for unowned session binding",
+				);
+				return null;
+			}
+			return getWorkspaceFileActivities(ctx.stateKv, {
+				sessionId,
+				workspaceId,
+				workspaceRoot,
+			});
+		}));
+		const lastSeenByPath = new Map<string, string>();
+		let trackingIncomplete = false;
+		for (const session of activity) {
+			if (!session) continue;
+			trackingIncomplete ||= session.trackingIncomplete;
+			for (const file of session.files) {
+				const previous = lastSeenByPath.get(file.path);
+				if (previous === undefined || file.lastSeenAt > previous) lastSeenByPath.set(file.path, file.lastSeenAt);
+			}
+		}
+		const files = [...lastSeenByPath]
+			.map(([path, lastSeenAt]) => ({ path, lastSeenAt }))
+			.sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
+		logger.debug(
+			{
+				workspaceId,
+				tenantId: requestTenant.tenantId,
+				sessionCount: sessionIds.length,
+				fileCount: files.length,
+				trackingIncomplete,
+			},
+			"loaded workspace file activity",
+		);
+		json(res, 200, { files, trackingIncomplete });
+		return true;
+	}
+
 	if (method === "GET" && url.split("?")[0] === "/api/workspace/tree") {
 		const wsId = workspaceIdFromQuery(url);
 		let root = "";

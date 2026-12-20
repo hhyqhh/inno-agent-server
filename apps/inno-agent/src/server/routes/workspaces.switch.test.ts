@@ -46,7 +46,7 @@ let sourceRoot: string;
 let targetId: string;
 let ctx: WorkspacesRouteContext;
 
-beforeEach(() => {
+beforeEach(async () => {
 	dir = mkdtempSync(`${tmpdir()}/workspace-route-`);
 	dataDir = `${dir}/data`;
 	const workspaceDir = `${dir}/workspaces`;
@@ -58,8 +58,10 @@ beforeEach(() => {
 	sessionId = "durable-route-session";
 	registry.bindSession(sessionId, source.id);
 	sourceRoot = registry.resolveWorkspaceDir(source.id)!;
+	const tenantStore = new FakeTenantStore();
+	await tenantStore.setSessionWorkspace(ctxA, sessionId, source.id);
 	ctx = {
-		tenantStore: new FakeTenantStore() as unknown as TenantStore,
+		tenantStore: tenantStore as unknown as TenantStore,
 		workspaceRegistry: registry,
 		stateKv: new FileStateKv(dataDir),
 		paths: {} as RuntimePaths,
@@ -75,6 +77,35 @@ beforeEach(() => {
 
 afterEach(() => {
 	rmSync(dir, { recursive: true, force: true });
+});
+
+describe("workspace activity route", () => {
+	it("aggregates durable session activity when the worker-local binding cache is empty", async () => {
+		const workspaceId = registry.getSessionWorkspaceId(sessionId);
+		await recordWorkspaceFileAccess(ctx.stateKv, {
+			sessionId,
+			workspaceId,
+			workspaceRoot: sourceRoot,
+			paths: ["notes.md"],
+			access: "read",
+			seenAt: "2026-01-02T03:04:05.000Z",
+		});
+		registry.unbindSession(sessionId);
+		expect(registry.listWorkspaces().find((workspace) => workspace.id === workspaceId)?.sessionIds).toEqual([]);
+		const response = fakeRes();
+		const handled = await handleWorkspacesRoutes(
+			fakeReq({}), response, "GET",
+			`/api/workspace/activity?workspaceId=${encodeURIComponent(workspaceId)}`,
+			ctx,
+		);
+
+		expect(handled).toBe(true);
+		expect(response.statusCode).toBe(200);
+		expect(response.body()).toEqual({
+			files: [{ path: "notes.md", lastSeenAt: "2026-01-02T03:04:05.000Z" }],
+			trackingIncomplete: false,
+		});
+	});
 });
 
 describe("session workspace switch routes", () => {

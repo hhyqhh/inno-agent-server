@@ -1,16 +1,28 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Trash2, Pencil, X, ChevronDown, ChevronRight } from "lucide-react";
+import { Trash2, Pencil, X, ChevronDown, ChevronRight, Check, ExternalLink, Cpu } from "lucide-react";
 import { settingsStore } from "../../stores/settings-store.js";
 import type { InnoModelInfo, InnoProviderModel as ProviderModel, InnoSettings } from "../../types/settings.js";
 import { useStoreSnapshot } from "../hooks.js";
 import { checkboxCls } from "../ui/checkbox.js";
-import { SettingsSection, SettingsCard } from "./primitives.js";
+import { Button, IconButton, promptConfirm } from "../ui/index.js";
+import { SettingsSection, SettingsGroup, SettingsCard } from "./primitives.js";
 import { formatTokens, modelKey } from "./shared.js";
 import { AddProviderWizard, ProviderIcon } from "./AddProviderWizard.js";
-import { findPreset } from "./provider-presets.js";
+import { findPreset, presetDisplayName } from "./provider-presets.js";
+import { BrandIcon } from "./BrandIcon.js";
+import { vendorIconForModel } from "./vendor-icons.js";
 
 const apiOptions = ["openai-completions", "openai-responses", "anthropic-messages"];
+
+function extractHost(url?: string): string | null {
+	if (!url) return null;
+	try {
+		return new URL(url).host;
+	} catch {
+		return null;
+	}
+}
 
 const inputCls = "w-full rounded-md border border-[var(--inno-border)] bg-[var(--inno-surface)] px-2.5 py-1.5 text-xs text-[var(--inno-text)] focus:border-[var(--inno-accent)] focus:outline-none";
 const labelCls = "mb-0.5 block text-xs text-[var(--inno-text-muted)]";
@@ -178,7 +190,7 @@ function ModelEditForm({ model, settings, onClose }: {
 /* ---------- Models category page ---------- */
 
 export function ModelsSettings({ settings }: { settings: InnoSettings }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const managed = settings.serverManaged?.providers ?? false;
 	const [editingModel, setEditingModel] = useState<string | null>(null);
 	const { isSavingModel, storeError } = useStoreSnapshot(settingsStore, () => ({
@@ -186,12 +198,10 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 		storeError: settingsStore.error,
 	}));
 
-	// Only configured (config.json) models are manageable. availableModels also
-	// contains the built-in provider catalog (e.g. anthropic/*), whose rows
-	// cannot be edited or deleted and only confused the delete action.
+	// Only configured models are manageable; availableModels also contains the
+	// built-in provider catalog, whose rows cannot be edited or deleted.
 	const models = settings.configuredModels ?? [];
 
-	// Group models by provider, preserving first-seen order.
 	const groups = new Map<string, InnoModelInfo[]>();
 	for (const model of models) {
 		const list = groups.get(model.provider) ?? [];
@@ -199,96 +209,185 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 		groups.set(model.provider, list);
 	}
 
+	// Disambiguate duplicate preset headers with the provider ID or endpoint host.
+	const presetCounts = new Map<string, number>();
+	for (const providerId of groups.keys()) {
+		const presetId = findPreset(providerId, settings.providers[providerId]?.baseUrl)?.id;
+		if (presetId) presetCounts.set(presetId, (presetCounts.get(presetId) ?? 0) + 1);
+	}
+
 	return (
 		<SettingsSection title={t("settings.tabs.models")} description={t("settings.sections.models.desc", "配置模型提供商与默认模型")}>
-			<SettingsCard>
-				<h4 className="mb-3 text-sm font-medium text-[var(--inno-text)]">{t("settings.models")}</h4>
-				{storeError ? <div className="mb-3 rounded bg-[var(--inno-danger-bg)] p-2 text-sm text-[var(--inno-danger)]">{storeError}</div> : null}
-				<div className="grid gap-4">
+			{storeError ? (
+				<div className="rounded-lg bg-[var(--inno-danger-bg)] px-3.5 py-2.5 text-sm text-[var(--inno-danger)]">
+					{storeError}
+				</div>
+			) : null}
+
+			{groups.size === 0 ? (
+				<SettingsCard className="flex flex-col items-center justify-center px-6 py-12 text-center">
+					<div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--inno-settings-control-bg)] text-[var(--inno-text-subtle)] shadow-[var(--inno-settings-control-shadow)]">
+						<Cpu size={20} />
+					</div>
+					<p className="text-sm font-medium text-[var(--inno-text)]">{t("settings.modelsEmpty", "尚未配置模型")}</p>
+					<p className="mt-1 text-xs text-[var(--inno-text-subtle)]">{t("settings.modelsEmptyHint", "点击右上角「添加模型」接入模型提供商")}</p>
+				</SettingsCard>
+			) : (
+				<div className="grid gap-6">
 					{[...groups.entries()].map(([providerId, providerModels]) => {
-						const preset = findPreset(providerId);
+						const providerConfig = settings.providers[providerId];
+						const preset = findPreset(providerId, providerConfig?.baseUrl);
+						const presetLabel = preset ? presetDisplayName(preset, i18n.language) : providerId;
+						const host = extractHost(providerConfig?.baseUrl);
+						const presetHost = extractHost(preset?.baseUrl);
+						const isDuplicatePreset = preset ? (presetCounts.get(preset.id) ?? 0) > 1 : false;
+						const showProviderIdTag = Boolean(preset && (isDuplicatePreset || providerId.toLowerCase() !== preset.id));
+
 						return (
-							<div key={providerId}>
-								<div className="mb-1.5 flex items-center gap-2">
-									<ProviderIcon providerId={providerId} size={20} />
-									<span className="text-xs font-medium text-[var(--inno-text)]">{preset?.name ?? providerId}</span>
-									{preset?.docsUrl && (
-										<a className="text-xs text-[var(--inno-text-subtle)] hover:text-[var(--inno-accent)]" href={preset.docsUrl} target="_blank" rel="noreferrer">
-											{t("settings.wizard.docs", "文档")}
-										</a>
-									)}
-								</div>
-								<div className="grid gap-2">
+							<SettingsGroup
+								key={providerId}
+								title={
+									<span className="inline-flex min-w-0 items-center gap-2">
+										{preset?.iconSrc ? <ProviderIcon providerId={providerId} size={18} /> : null}
+										<span className="truncate">{presetLabel}</span>
+										{showProviderIdTag ? (
+											<span className="shrink-0 rounded-full bg-[var(--inno-settings-card-bg)] px-2 py-0.5 font-mono text-xs font-normal text-[var(--inno-text-subtle)]">
+												{providerId}
+											</span>
+										) : null}
+										{host && host !== presetLabel && host !== presetHost && (isDuplicatePreset || !preset) ? (
+											<span className="truncate font-mono text-xs font-normal text-[var(--inno-text-subtle)]">{host}</span>
+										) : null}
+									</span>
+								}
+								action={preset?.docsUrl ? (
+									<a
+										className="mr-1 inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs text-[var(--inno-text-subtle)] transition-colors hover:bg-[var(--inno-settings-card-bg)] hover:text-[var(--inno-text)]"
+										href={preset.docsUrl}
+										target="_blank"
+										rel="noreferrer"
+									>
+										{t("settings.wizard.docs", "文档")}
+										<ExternalLink size={12} />
+									</a>
+								) : undefined}
+							>
+								<SettingsCard divided className="overflow-hidden">
 									{providerModels.map((model) => {
 										const key = modelKey(model);
 										const current = settings.defaultProvider === model.provider && settings.defaultModel === model.id;
-										const isEditing = editingModel === key;
+										const isEditing = !managed && editingModel === key;
 
 										if (isEditing) {
 											return (
-												<ModelEditForm
-													key={key}
-													model={model}
-													settings={settings}
-													onClose={() => setEditingModel(null)}
-												/>
+												<div key={key} className="!p-0">
+													<ModelEditForm model={model} settings={settings} onClose={() => setEditingModel(null)} />
+												</div>
 											);
 										}
 
+										const modelBrandIcon = vendorIconForModel(model.id);
+
 										return (
-											<div key={key} className={`group flex items-center justify-between rounded border p-3 ${current ? "border-[var(--inno-accent-soft)] bg-[var(--inno-accent-soft)]" : "border-[var(--inno-border)] bg-[var(--inno-surface)]"}`}>
-												<div className="min-w-0 flex-1">
-													<div className="flex items-center gap-1.5 text-sm font-medium text-[var(--inno-text)]">
-														{model.name || model.id}
-														{model.reasoning && <span className="rounded bg-[var(--inno-surface-muted)] px-1 py-px text-xs font-normal text-[var(--inno-text-muted)]">{t("settings.form.reasoning")}</span>}
-														{model.input.includes("image") && <span className="rounded bg-[var(--inno-surface-muted)] px-1 py-px text-xs font-normal text-[var(--inno-text-muted)]">{t("settings.wizard.vision", "视觉")}</span>}
-													</div>
-													<div className="text-xs text-[var(--inno-text-muted)]">{formatTokens(model.contextWindow)} context · {formatTokens(model.maxTokens)} max</div>
-												</div>
-												<div className="flex items-center gap-1.5">
-													<button
-														className="flex h-7 w-7 items-center justify-center rounded text-[var(--inno-text-subtle)] opacity-0 transition-opacity hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)] group-hover:opacity-100"
-														title={t("common.edit", "Edit")}
-														onClick={() => setEditingModel(key)}
+											<div key={key} className="group flex items-center justify-between gap-4 transition-colors">
+												<div className="flex min-w-0 flex-1 items-center gap-3.5">
+													<span
+														className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--inno-settings-control-bg)] text-[var(--inno-text-subtle)] shadow-[var(--inno-settings-control-shadow)]"
+														aria-hidden="true"
 													>
-														<Pencil size={14} />
-													</button>
-													{!current && (
-														<button
-															className="flex h-7 w-7 items-center justify-center rounded text-[var(--inno-text-subtle)] opacity-0 transition-opacity hover:bg-[var(--inno-danger-bg)] hover:text-[var(--inno-danger)] group-hover:opacity-100"
-															title={t("common.delete", "Delete")}
-															onClick={() => {
-																if (window.confirm(t("settings.confirmDelete", { id: `${model.provider}/${model.id}` }) ?? "")) {
-																	void settingsStore.deleteModel(model.provider, model.id);
-																}
-															}}
-														>
-															<Trash2 size={14} />
-														</button>
-													)}
-													{!current && (
-														<button
-															className="rounded-md border border-[var(--inno-border)] px-2.5 py-1 text-xs text-[var(--inno-text-muted)] hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
+														{modelBrandIcon ? (
+															<BrandIcon icon={modelBrandIcon} size={18} />
+														) : preset?.iconSrc ? (
+															<ProviderIcon providerId={providerId} size={18} />
+														) : (
+															<Cpu size={16} />
+														)}
+													</span>
+													<div className="min-w-0 flex-1">
+														<div className="flex flex-wrap items-center gap-1.5">
+															<span className="truncate text-sm font-medium text-[var(--inno-text)]">{model.name || model.id}</span>
+															{model.reasoning ? (
+																<span className="shrink-0 rounded-full bg-[var(--inno-settings-control-bg)] px-2 py-0.5 text-xs text-[var(--inno-text-muted)] shadow-[var(--inno-settings-control-shadow)]">
+																	{t("settings.form.reasoning")}
+																</span>
+															) : null}
+															{model.input.includes("image") ? (
+																<span className="shrink-0 rounded-full bg-[var(--inno-settings-control-bg)] px-2 py-0.5 text-xs text-[var(--inno-text-muted)] shadow-[var(--inno-settings-control-shadow)]">
+																	{t("settings.wizard.vision", "视觉")}
+																</span>
+															) : null}
+														</div>
+														<div className="mt-1 flex items-center gap-1.5 text-xs tabular-nums text-[var(--inno-text-subtle)]">
+															<span>{formatTokens(model.contextWindow)} context</span>
+															<span aria-hidden="true">·</span>
+															<span>{formatTokens(model.maxTokens)} max</span>
+														</div>
+													</div>
+												</div>
+
+												<div className="flex shrink-0 items-center gap-1.5">
+													{!managed ? (
+														<>
+															<IconButton
+																size="xs"
+																shape="pill"
+																className="opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+																title={t("common.edit", "编辑")}
+																aria-label={t("common.edit", "编辑")}
+																onClick={() => setEditingModel(key)}
+															>
+																<Pencil size={13} />
+															</IconButton>
+															<IconButton
+																variant="danger"
+																size="xs"
+																shape="pill"
+																className="opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+																title={t("common.delete", "删除")}
+																aria-label={t("common.delete", "删除")}
+																onClick={() => {
+																	void promptConfirm({
+																		message: t("settings.confirmDeleteModel", "确定删除模型「{{id}}」吗？此操作不可撤销。", { id: `${model.provider}/${model.id}` }),
+																		confirmLabel: t("common.delete", "删除"),
+																		danger: true,
+																	}).then((confirmed) => {
+																		if (confirmed) void settingsStore.deleteModel(model.provider, model.id);
+																	});
+																}}
+															>
+																<Trash2 size={13} />
+															</IconButton>
+														</>
+													) : null}
+													{current ? (
+														<span className="inline-flex h-7 items-center gap-1 rounded-full bg-[var(--inno-accent-soft)] px-3 text-xs font-medium text-[var(--inno-accent)]">
+															<Check size={12} strokeWidth={2.5} />
+															{t("settings.current")}
+														</span>
+													) : (
+														<Button
+															variant="secondary"
+															size="xs"
+															shape="pill"
 															disabled={isSavingModel}
 															onClick={() => void settingsStore.switchModel(model.provider, model.id)}
 														>
 															{t("settings.use")}
-														</button>
+														</Button>
 													)}
-													{current && <span className="rounded-md bg-[var(--inno-accent-soft)] px-2.5 py-1 text-xs font-medium text-[var(--inno-accent)]">{t("settings.current")}</span>}
 												</div>
 											</div>
 										);
 									})}
-								</div>
-							</div>
+								</SettingsCard>
+							</SettingsGroup>
 						);
 					})}
 				</div>
-			</SettingsCard>
+			)}
 
-			{/* New Provider — hidden when the operator manages the catalog */}
-			{!managed && <AddProviderWizard providers={settings.providers} />}
+			{/* New Provider — hidden when the operator manages the catalog. */}
+			{!managed ? <AddProviderWizard providers={settings.providers} /> : null}
 		</SettingsSection>
 	);
 }

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { CheckInStore } from "../../checkins/check-in-store.js";
 import { cancelDeferredRun, listDeferredRuns } from "../../scheduler/deferred-runs.js";
 import { json, readBody } from "../http-helpers.js";
+import { logger } from "../../logger.js";
 import type { TenantStore } from "../../tenants/store.js";
 import { ownsRequestResource, requireRequestTenant } from "../../tenants/http.js";
 
@@ -29,6 +30,13 @@ export async function handleCheckInsRoutes(
 	// clients cannot create or forge a check-in.
 	if (method === "GET" && (url === "/api/checkins" || url === "/api/checkins/today")) {
 		json(res, 200, await ctx.checkInStore.status());
+		return true;
+	}
+
+	if (method === "GET" && url === "/api/checkins/history") {
+		const history = await ctx.checkInStore.history();
+		logger.debug({ dayCount: history.length }, "loaded check-in history");
+		json(res, 200, history);
 		return true;
 	}
 

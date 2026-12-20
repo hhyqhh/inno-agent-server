@@ -15,6 +15,7 @@ interface BtwStoreEvents {
 }
 
 const INTERRUPTED_ERROR = "回答在应用关闭时中断，请重试";
+const STOPPED_ERROR = "已停止生成";
 const EMPTY_SESSION: BtwSessionState = { nextTabNumber: 1, activeTabId: null, tabs: [] };
 let nextId = 1;
 

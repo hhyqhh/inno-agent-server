@@ -17,8 +17,6 @@ vi.mock("../api/skills.js", () => ({
 	updateSkill: vi.fn(),
 	uploadSkill: vi.fn(),
 	saveSkillFile: vi.fn(),
-	listSkillLibrary: vi.fn(),
-	importSkillFromLibrary: vi.fn(),
 }));
 
 import { SkillsStoreImpl } from "./skills-store.js";
@@ -116,5 +114,24 @@ describe("SkillsStore request ownership", () => {
 		await request;
 		expect(store.selectedSkill).toBeNull();
 		expect(store.skillTree).toBeNull();
+	});
+
+	it("clears the studio when opening a deep-linked SKILL.md preview", async () => {
+		mocks.getSkillTree.mockResolvedValue({ children: [node("SKILL.md")] });
+		const store = new SkillsStoreImpl();
+		store.skills = [skill("docx")];
+		store.selectedSkill = "docx";
+		store.skillTree = [node("SKILL.md")];
+		store.currentFile = file("SKILL.md");
+
+		store.openSkillPreview("docx");
+		expect(store.previewSkill).toBe("docx");
+		expect(store.selectedSkill).toBeNull();
+		expect(store.skillTree).toBeNull();
+		expect(store.currentFile).toBeNull();
+
+		await store.selectSkill("docx");
+		expect(store.selectedSkill).toBe("docx");
+		expect(store.previewSkill).toBeNull();
 	});
 });

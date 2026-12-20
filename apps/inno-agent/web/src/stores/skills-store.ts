@@ -10,11 +10,14 @@ interface SkillsStoreEvents {
 export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 	skills: SkillInfo[] = [];
 	isLoading = false;
+	hasLoaded = false;
 	isUploading = false;
 	error: string | null = null;
 
 	// Detail / file browsing state
 	selectedSkill: string | null = null;
+	/** Skill requested from chat; the panel resolves it after the list loads. */
+	previewSkill: string | null = null;
 	skillTree: WorkspaceTreeNode[] | null = null;
 	isLoadingTree = false;
 	currentFile: WorkspaceFileDetail | null = null;
@@ -37,6 +40,7 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 			this.skills = [];
 		} finally {
 			this.isLoading = false;
+			this.hasLoaded = true;
 			this.emit("change", undefined);
 		}
 	}
@@ -65,6 +69,7 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 	async remove(name: string) {
 		await deleteSkill(name);
 		this.skills = this.skills.filter((item) => item.name !== name);
+		if (this.previewSkill === name) this.previewSkill = null;
 		if (this.selectedSkill === name) {
 			this.treeRequestId++;
 			this.fileRequestId++;
@@ -86,10 +91,33 @@ export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
 
 	/* --- File browsing --- */
 
+	/** Request the installed-skill SKILL.md preview modal (e.g. from chat). */
+	openSkillPreview(name: string) {
+		if (this.selectedSkill !== null) {
+			this.treeRequestId++;
+			this.fileRequestId++;
+			this.selectedSkill = null;
+			this.skillTree = null;
+			this.currentFile = null;
+			this.isLoadingTree = false;
+			this.isLoadingFile = false;
+			this.isEditing = false;
+		}
+		this.previewSkill = name;
+		this.emit("change", undefined);
+	}
+
+	clearSkillPreview() {
+		if (this.previewSkill === null) return;
+		this.previewSkill = null;
+		this.emit("change", undefined);
+	}
+
 	async selectSkill(name: string) {
 		const requestId = ++this.treeRequestId;
 		this.fileRequestId++;
 		this.selectedSkill = name;
+		this.previewSkill = null;
 		this.currentFile = null;
 		this.isLoadingFile = false;
 		this.isEditing = false;

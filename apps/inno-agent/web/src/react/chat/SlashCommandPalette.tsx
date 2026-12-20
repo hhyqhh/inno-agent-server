@@ -1,12 +1,14 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { FilePlus2, Cpu, TerminalSquare, Zap, GraduationCap, BookOpen, CalendarClock, Puzzle, Settings, History, BookmarkPlus } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { MenuOption, PopoverContent, Tooltip } from "../ui/index.js";
 import type { SlashPaletteEntry } from "./slash-palette-utils.js";
 
 export interface SlashCommandPaletteProps {
 	entries: SlashPaletteEntry[];
 	activeIndex: number;
 	query: string;
+	side?: "top" | "bottom";
 	onSelect: (entry: SlashPaletteEntry) => void;
 	onActiveChange: (index: number) => void;
 }
@@ -41,28 +43,10 @@ function entryIcon(entry: SlashPaletteEntry) {
  * a bare `/query`. Purely presentational — ChatCenter owns filtering,
  * keyboard navigation, and what "select" means per entry.
  */
-export function SlashCommandPalette({ entries, activeIndex, query, onSelect, onActiveChange }: SlashCommandPaletteProps) {
+export function SlashCommandPalette({ entries, activeIndex, query, side = "top", onSelect, onActiveChange }: SlashCommandPaletteProps) {
 	const { t } = useTranslation();
-	const paletteRef = useRef<HTMLDivElement | null>(null);
 	const listRef = useRef<HTMLDivElement | null>(null);
 	const skipMouseScrollRef = useRef(false);
-
-	// Keep the palette above the composer without changing the model menu's
-	// shared visual treatment.
-	useEffect(() => {
-		const palette = paletteRef.current;
-		const composer = palette?.parentElement;
-		if (!palette || !composer) return;
-		const updateHeight = () => {
-			const available = Math.max(160, Math.floor(composer.getBoundingClientRect().top - 32));
-			palette.style.setProperty("--inno-slash-palette-max-height", `${available}px`);
-		};
-		updateHeight();
-		window.addEventListener("resize", updateHeight);
-		return () => {
-			window.removeEventListener("resize", updateHeight);
-		};
-	}, []);
 
 	// Keep the active row in view during keyboard navigation.
 	useEffect(() => {
@@ -77,9 +61,15 @@ export function SlashCommandPalette({ entries, activeIndex, query, onSelect, onA
 
 	let lastGroup: SlashPaletteEntry["group"] | null = null;
 	return (
-		<div
-			ref={paletteRef}
-			className="inno-composer-model-menu inno-slash-palette"
+		<PopoverContent
+			className="inno-slash-palette"
+			side={side}
+			avoidCollisions={false}
+			collisionPadding={{ top: 24, right: 8, bottom: 8, left: 8 }}
+			// The portal escapes the welcome pane's clipping. Keep composer focus for slash typing and navigation.
+			onOpenAutoFocus={(event) => event.preventDefault()}
+			onCloseAutoFocus={(event) => event.preventDefault()}
+			onEscapeKeyDown={(event) => event.preventDefault()}
 			role="listbox"
 			aria-label={t("chat.slashPalette.ariaLabel")}
 		>
@@ -99,14 +89,13 @@ export function SlashCommandPalette({ entries, activeIndex, query, onSelect, onA
 										{entry.group === "app" ? t("chat.slashPalette.appGroup") : t("chat.slashPalette.agentGroup")}
 									</div>
 								) : null}
-								<button
-									type="button"
+								<MenuOption
 									role="option"
 									aria-selected={index === activeIndex}
 									data-active={index === activeIndex}
-									className={`inno-composer-model-option ${
+									className={`inno-slash-command-option ${
 										index === activeIndex
-											? "is-selected"
+										? "is-selected"
 											: ""
 									}`}
 									onMouseEnter={() => {
@@ -119,16 +108,18 @@ export function SlashCommandPalette({ entries, activeIndex, query, onSelect, onA
 									<span className="shrink-0 text-[var(--inno-text-muted)]">{entryIcon(entry)}</span>
 									<span className="shrink-0 font-medium">/{entry.name}</span>
 									{entry.description ? (
-										<span className="min-w-0 flex-1 truncate text-right text-xs text-[var(--inno-text-muted)]" title={entry.description}>
-											{entry.description}
-										</span>
+										<Tooltip label={entry.description} tier="passive" onlyWhenTruncated>
+											<span className="min-w-0 flex-1 truncate text-right text-xs text-[var(--inno-text-muted)]">
+												{entry.description}
+											</span>
+										</Tooltip>
 									) : null}
-								</button>
+								</MenuOption>
 							</div>
 						);
 					})
 				)}
 			</div>
-		</div>
+		</PopoverContent>
 	);
 }

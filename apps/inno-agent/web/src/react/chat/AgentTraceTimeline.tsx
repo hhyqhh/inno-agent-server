@@ -1,39 +1,80 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
+import { motion, useReducedMotion } from "motion/react";
 import {
 	Brain,
-	Check,
 	ChevronRight,
 	CircleAlert,
-	Clock3,
+	ClipboardList,
+	Eye,
 	FileText,
+	Folder,
+	Globe,
 	LoaderCircle,
+	Pencil,
 	Puzzle,
+	Search,
+	Send,
 	Settings2,
 	TerminalSquare,
 	Wrench,
+	type LucideIcon,
 } from "lucide-react";
-import type { ChatTraceStep, ChatTraceStepKind, ChatTraceStepStatus } from "../../types/chat.js";
+import type { ChatTraceStep } from "../../types/chat.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
+import { Tooltip, useUITransition } from "../ui/index.js";
 import { AnsweredQuestionCard } from "./AnsweredQuestionCard.js";
+import { WorkingLogo } from "./WorkingLogo.js";
+import { TraceDetails } from "./TraceDetails.js";
+import {
+	formatInterruptTime,
+	liveDuration,
+	pendingQuestionTraceStep,
+	rowSummary,
+	shimmerTitleFor,
+	statusLabel,
+	stepDuration,
+	workStatusText,
+} from "./trace-format.js";
+import {
+	QueuedSummaryRoll,
+	StreamingSummaryLine,
+	TraceCollapsible,
+	resolveThinkingStreamingSummary,
+	useBottomFollowingScroll,
+	useContinuousGroupKeys,
+} from "./trace-motion.js";
 import {
 	isOpenStatus,
 	isTextKind,
 	parseTraceTime,
-	safeJson,
 	visibleTraceSteps,
 	type ChatTraceTerminalState,
 } from "../../utils/chat-trace.js";
+import {
+	foldTraceFlow,
+	formatCompactDuration,
+	summarizeTraceRun,
+	traceIconKind,
+	type IndexedTraceStep,
+	type TraceIconKind,
+} from "../../utils/trace-summary.js";
 
 export interface AgentTraceTimelineProps {
 	steps: ChatTraceStep[];
 	isSending?: boolean;
+	isQueued?: boolean;
 	startedAt?: string | null;
 	finishedAt?: string | null;
 	error?: string;
 	terminalState?: ChatTraceTerminalState;
+	foldOriginalQuestionStatus?: boolean;
+	resumedQuestionTurn?: boolean;
+	questionCancelled?: boolean;
+	interruptedAt?: string | number;
+	headerActions?: ReactNode;
 	onOpenSkill?: (skillName: string) => void;
 	/** Render text records in their original position among process records. */
 	showText?: boolean;
@@ -41,6 +82,7 @@ export interface AgentTraceTimelineProps {
 	 *  text bodies. Used by the turn that just finished so replacing the live
 	 *  trace with the persisted bubble is geometry-neutral. */
 	liveBodies?: boolean;
+	animateStreamingText?: boolean;
 	/** Fallback for legacy messages whose trace has no text records. */
 	fallbackText?: string;
 	/** Completed question cards to anchor after their ask_user_question row. */
@@ -48,6 +90,7 @@ export interface AgentTraceTimelineProps {
 	/** Live question card anchored after the trace row that represents the tool call. */
 	pendingQuestion?: {
 		questionId: string;
+		restored?: boolean;
 		card: ReactNode;
 	};
 	/** Extra card rendered at the end of the flow (e.g. a permission approval
@@ -56,361 +99,209 @@ export interface AgentTraceTimelineProps {
 	trailingCard?: ReactNode;
 }
 
-function formatDuration(durationMs: number | undefined, t: TFunction): string {
-	if (durationMs === undefined) return "";
-	const seconds = Math.max(0, Math.round(durationMs / 1000));
-	return t("chat.trace.durationSeconds", "{{seconds}} 秒", { seconds });
+const TRACE_ICONS: Record<TraceIconKind, LucideIcon> = {
+	read: Eye,
+	modify: Pencil,
+	command: TerminalSquare,
+	search: Search,
+	folder: Folder,
+	web: Globe,
+	plan: ClipboardList,
+	collab: Send,
+	skill: Puzzle,
+	thinking: Brain,
+	wrench: Wrench,
+};
+
+function TraceIcon({ kind }: { kind: TraceIconKind }) {
+	const Icon = TRACE_ICONS[kind];
+	return <Icon size={14} strokeWidth={1.7} aria-hidden="true" />;
 }
 
-function liveDuration(startedAt: number | undefined, endedAt: number | undefined, now: number): number | undefined {
-	if (startedAt === undefined) return undefined;
-	return Math.max(0, (endedAt ?? now) - startedAt);
+function iconFor(step: ChatTraceStep) {
+	if (step.kind === "system") return <Settings2 size={14} strokeWidth={1.7} aria-hidden="true" />;
+	if (step.kind === "error") return <CircleAlert size={14} strokeWidth={1.7} aria-hidden="true" />;
+	if (step.kind === "thinking" || step.kind === "tool" || step.kind === "skill") return <TraceIcon kind={traceIconKind(step)} />;
+	return <FileText size={14} strokeWidth={1.7} aria-hidden="true" />;
 }
 
-function stepDuration(step: ChatTraceStep, now: number): number | undefined {
-	if (step.durationMs !== undefined) return step.durationMs;
-	return isOpenStatus(step.status) ? liveDuration(step.startedAt, step.endedAt, now) : undefined;
-}
-
-function compactText(value: string, max = 180): string {
-	const compacted = value.replace(/[`*_#>|\[\]()]/g, "").replace(/\s+/g, " ").trim();
-	return compacted.length > max ? `${compacted.slice(0, max - 1)}…` : compacted;
-}
-
-/** Keep the live thinking indicator on one line while following its newest text. */
-function tailText(value: string, max = 96): string {
-	const compacted = value.replace(/[`*_#>|\[\]()]/g, "").replace(/\s+/g, " ").trim();
-	return compacted.length > max ? `…${compacted.slice(-max)}` : compacted;
-}
-
-function firstTarget(value: unknown, depth = 0): string | undefined {
-	if (depth > 4 || value == null) return undefined;
-	if (typeof value === "string") {
-		const text = value.trim();
-		if (!text || text.length > 260 || text.includes("\n")) return undefined;
-		return text;
-	}
-	if (typeof value !== "object") return undefined;
-	if (Array.isArray(value)) {
-		for (const item of value) {
-			const target = firstTarget(item, depth + 1);
-			if (target) return target;
-		}
-		return undefined;
-	}
-	const record = value as Record<string, unknown>;
-	for (const key of [
-		"path", "filePath", "file_path", "filename", "fileName", "targetPath", "target_path",
-		"query", "pattern", "command", "cmd", "url", "name", "title",
-	]) {
-		const target = record[key];
-		if (typeof target === "string" && target.trim()) return target.trim();
-	}
-	for (const child of Object.values(record)) {
-		const target = firstTarget(child, depth + 1);
-		if (target) return target;
-	}
-	return undefined;
-}
-
-function textFromToolPayload(value: unknown): string | undefined {
-	if (typeof value === "string") return value;
-	if (!value || typeof value !== "object") return undefined;
-	const record = value as Record<string, unknown>;
-	if (Array.isArray(record.content)) {
-		const text = record.content
-			.map((item) => item && typeof item === "object" && typeof (item as Record<string, unknown>).text === "string"
-				? (item as Record<string, string>).text
-				: "")
-			.filter(Boolean)
-			.join("\n");
-		if (text.trim()) return text;
-	}
-	if (typeof record.text === "string" && record.text.trim()) return record.text;
-	return undefined;
-}
-
-function liveToolText(value: unknown): string | undefined {
-	const text = textFromToolPayload(value);
-	if (!text) return undefined;
-	const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-	const lastLine = lines.at(-1);
-	return lastLine ? compactText(lastLine, 96) : undefined;
-}
-
-function isDiagnosticSummary(value?: string): boolean {
-	return Boolean(value?.trim() && /(abort|aborted|cancel|cancelled|canceled|fail|failed|error|timeout|错误|失败|中断|取消|停止)/i.test(value));
-}
-
-function localizedStepTitle(step: ChatTraceStep, t: TFunction): string {
-	if (step.kind === "system" && step.summary?.trim() && isDiagnosticSummary(step.summary)) return step.title;
-	return step.titleKey ? t(step.titleKey, step.title, step.titleParams) : step.title;
-}
-
-function toolSummary(step: ChatTraceStep, t: TFunction): string {
-	const toolName = step.toolName?.trim() || localizedStepTitle(step, t);
-	const target = firstTarget(step.args) ?? firstTarget(step.argsText);
-	const live = step.status === "running" ? liveToolText(step.partialResult) : undefined;
-	return [
-		toolName,
-		target ? compactText(target, 120) : undefined,
-		live && live !== target ? live : undefined,
-	].filter(Boolean).join(" · ") || t("chat.trace.tool", "工具");
-}
-
-function thinkingSummary(step: ChatTraceStep, durationMs: number | undefined, t: TFunction): string {
-	if (step.status === "completed") {
-		return durationMs !== undefined
-			? `${t("chat.trace.thinking.completed", "思考完成")} · ${t("chat.trace.duration", "持续了 {{duration}}", { duration: formatDuration(durationMs, t) })}`
-			: t("chat.trace.thinking.completed", "思考完成");
-	}
-	const latestLine = step.text
-		?.split(/\r?\n/)
-		.map((line) => line.trim())
-		.filter(Boolean)
-		.at(-1);
-	return [
-		t("chat.trace.thinking.inProgress", "思考中"),
-		durationMs !== undefined ? t("chat.trace.duration", "持续了 {{duration}}", { duration: formatDuration(durationMs, t) }) : undefined,
-		latestLine ? tailText(latestLine, 96) : undefined,
-	].filter(Boolean).join(" · ");
-}
-
-function statusLabel(status: ChatTraceStepStatus, t: TFunction): string {
-	switch (status) {
-		case "preparing": return t("chat.trace.status.preparing", "准备调用");
-		case "running": return t("chat.trace.status.running", "执行中");
-		case "waiting": return t("chat.trace.status.waiting", "等待你的回答");
-		case "error": return t("chat.trace.status.error", "失败");
-		case "completed": return t("chat.trace.status.completed", "已完成");
-		default: return t("chat.trace.status.active", "进行中");
-	}
-}
-
-function isUserPauseReason(value?: string): boolean {
-	if (!value?.trim()) return false;
-	return /(stopped by user|cancel(?:led|ed)? by user|user (?:stopped|cancel(?:led|ed)?)|用户(?:主动)?(?:暂停|停止|取消)|主动(?:暂停|停止|取消))/i.test(value);
-}
-
-function failureStepFor(steps: ChatTraceStep[]): ChatTraceStep | undefined {
-	return [...steps].reverse().find((step) => {
-		if (step.kind === "error") return true;
-		if (step.kind !== "system") return false;
-		if (step.status === "error") return true;
-		const searchable = [step.title, step.summary, step.text, step.eventType]
-			.filter(Boolean)
-			.join(" ");
-		return /(terminal event|stopreason\s*:\s*error|error|错误|失败|中断|取消|停止)/i.test(searchable);
-	});
-}
-
-function workStatusText(
-	isSending: boolean,
-	terminalState: ChatTraceTerminalState | undefined,
-	steps: ChatTraceStep[],
-	t: TFunction,
-	error?: string,
-): string {
-	if (isSending) return t("chat.trace.working", "工作中");
-	if (terminalState?.status === "completed") return t("chat.trace.completed", "已完成");
-	if (terminalState?.status === "aborted") {
-		return isUserPauseReason(terminalState.reason)
-			? t("chat.trace.workStatus.userPaused", "用户主动暂停")
-			: t("chat.trace.workStatus.interrupted", "因其他原因中断");
-	}
-	if (terminalState?.status === "error") return t("chat.trace.workStatus.interrupted", "因其他原因中断");
-
-	const failureStep = failureStepFor(steps);
-	const reason = [error, failureStep?.title, failureStep?.text, failureStep?.summary]
-		.filter(Boolean)
-		.join(" ");
-	if (!reason) {
-		return terminalState?.status === "unknown"
-			? t("chat.trace.workStatus.incomplete", "未完成 · 原因未知")
-			: t("chat.trace.completed", "已完成");
-	}
-	return isUserPauseReason(reason)
-		? t("chat.trace.workStatus.userPaused", "用户主动暂停")
-		: t("chat.trace.workStatus.interrupted", "因其他原因中断");
-}
-
-function iconFor(kind: ChatTraceStepKind, status: ChatTraceStepStatus) {
-	if (kind === "thinking") return <Brain size={15} strokeWidth={1.7} aria-hidden="true" />;
-	if (kind === "tool") return status === "running" || status === "preparing" ? <Wrench size={15} strokeWidth={1.7} aria-hidden="true" /> : <TerminalSquare size={15} strokeWidth={1.7} aria-hidden="true" />;
-	if (kind === "skill") return <Puzzle size={15} strokeWidth={1.7} aria-hidden="true" />;
-	if (kind === "system") return <Settings2 size={15} strokeWidth={1.7} aria-hidden="true" />;
-	if (kind === "error") return <CircleAlert size={15} strokeWidth={1.7} aria-hidden="true" />;
-	return <FileText size={15} strokeWidth={1.7} aria-hidden="true" />;
-}
-
-function statusIcon(status: ChatTraceStepStatus) {
-	if (status === "completed") return <Check size={13} strokeWidth={2} aria-hidden="true" />;
-	if (status === "error") return <CircleAlert size={13} strokeWidth={2} aria-hidden="true" />;
-	if (status === "active" || status === "preparing" || status === "running" || status === "waiting") {
+/**
+ * ZCode-aligned status icon policy:
+ * - Thinking stays active across long streams, so omit a spinning loader to
+ *   avoid continuous compositor churn and rely on static Brain + text shimmer.
+ * - Live tools and failed steps keep explicit status marks.
+ */
+function statusIcon(step: ChatTraceStep) {
+	if (step.status === "error" || step.isError) return <CircleAlert size={13} strokeWidth={2} aria-hidden="true" />;
+	if (step.kind === "thinking") return null;
+	if (step.status === "active" || step.status === "preparing" || step.status === "running" || step.status === "waiting") {
 		return <LoaderCircle size={13} className="inno-trace-spinner" aria-hidden="true" />;
 	}
 	return null;
 }
 
-function DetailPayload({ label, value }: { label: string; value: unknown }) {
-	const content = safeJson(value);
-	if (!content) return null;
+/** Scoped 1s clock so timer ticks never re-render the entire timeline or Markdown bodies. */
+function useLiveTickNow(enabled: boolean): number {
+	const [now, setNow] = useState(() => Date.now());
+	useEffect(() => {
+		if (!enabled) return;
+		setNow(Date.now());
+		const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+		return () => window.clearInterval(timer);
+	}, [enabled]);
+	return now;
+}
+
+function ShimmerText({ text, fullLine = false }: { text: string; fullLine?: boolean }) {
 	return (
-		<div className="inno-trace-detail-block">
-			<div className="inno-trace-detail-label">{label}</div>
-			<pre className="inno-trace-payload">{content}</pre>
-		</div>
+		<span className={`inno-trace-title-shimmer-target ${fullLine ? "is-full-line" : ""}`}>
+			{text}
+			<span className="inno-trace-title-shimmer" aria-hidden="true">{text}</span>
+		</span>
 	);
 }
 
-function workspaceChangeLabel(change: string, t: TFunction): string {
-	const key = {
-		created: "chat.trace.workspaceChanges.created",
-		modified: "chat.trace.workspaceChanges.modified",
-		deleted: "chat.trace.workspaceChanges.deleted",
-	}[change];
-	return key ? t(key, change) : change;
-}
-
-function TraceDetails({ step, onOpenSkill, t }: { step: ChatTraceStep; onOpenSkill?: (skillName: string) => void; t: TFunction }) {
-	if (step.kind === "thinking") {
-		return step.text
-			? <pre className="inno-trace-thinking">{step.text}</pre>
-			: <span className="inno-trace-empty">{t("chat.trace.details.noThinkingText", "暂无思考文本")}</span>;
-	}
-	if (step.kind === "progress") {
-		return step.text
-			? <MarkdownArtifact content={step.text} />
-			: <span className="inno-trace-empty">{t("chat.trace.details.noProgressText", "暂无进度文本")}</span>;
-	}
-	if (step.kind === "tool") {
-		return (
-			<div className="inno-trace-tool-details">
-				<DetailPayload label={t("chat.trace.details.arguments", "参数")} value={step.args ?? step.argsText} />
-				<DetailPayload label={t("chat.trace.details.partialResult", "实时结果")} value={step.partialResult} />
-				<DetailPayload label={step.isError ? t("chat.trace.details.error", "错误") : t("chat.trace.details.result", "结果")} value={step.result} />
-				{step.questionParams ? <DetailPayload label={t("chat.trace.details.question", "提问")} value={step.questionParams} /> : null}
-				{step.workspaceChanges?.length ? (
-					<div className="inno-trace-detail-block">
-						<div className="inno-trace-detail-label">{t("chat.trace.details.workspaceChanges", "工作区变化")}</div>
-						<ul className="inno-trace-change-list">
-							{step.workspaceChanges.map((change) => <li key={`${change.change}:${change.path}`}>{workspaceChangeLabel(change.change, t)} · {change.path}</li>)}
-						</ul>
-					</div>
-				) : null}
-			</div>
-		);
-	}
-	if (step.kind === "skill") {
-		return (
-			<div className="inno-trace-skill-details">
-				{step.skillName ? <div><span className="inno-trace-detail-label">{t("chat.trace.details.skill", "技能")}</span>{step.skillName}</div> : null}
-				{step.skillSource ? <div><span className="inno-trace-detail-label">{t("chat.trace.details.source", "来源")}</span>{step.skillSource}</div> : null}
-				{step.skillPath ? <div className="break-all"><span className="inno-trace-detail-label">{t("chat.trace.details.path", "路径")}</span>{step.skillPath}</div> : null}
-				{step.skillDescription ? <div><span className="inno-trace-detail-label">{t("chat.trace.details.description", "说明")}</span>{step.skillDescription}</div> : null}
-				{step.skillArgs ? <DetailPayload label={t("chat.trace.details.arguments", "参数")} value={step.skillArgs} /> : null}
-				{step.skillName && onOpenSkill ? (
-					<button type="button" className="inno-trace-open-skill" onClick={() => onOpenSkill(step.skillName!)}>
-						{t("chat.trace.details.openSkillsPanel", "打开 Skills 面板")}
-					</button>
-				) : null}
-				{step.skillState === "loaded" && step.eventDetail ? <DetailPayload label={t("chat.trace.details.preloadedSkills", "已预载技能")} value={step.eventDetail} /> : null}
-			</div>
-		);
-	}
-	if (step.kind === "system") {
-		return (
-			<div className="inno-trace-system-details">
-				{step.eventType ? <div><span className="inno-trace-detail-label">{t("chat.trace.details.piEvent", "PI 事件")}</span>{step.eventType}</div> : null}
-				{step.attempt !== undefined ? <div><span className="inno-trace-detail-label">{t("chat.trace.details.attempt", "尝试")}</span>{step.attempt}</div> : null}
-				<DetailPayload label={t("chat.trace.details.details", "详情")} value={step.eventDetail} />
-			</div>
-		);
-	}
-	return step.text ? <pre className="inno-trace-error-details">{step.text}</pre> : null;
-}
-
-function rowSummary(step: ChatTraceStep, durationMs: number | undefined, t: TFunction): string {
-	const title = localizedStepTitle(step, t);
-	if (step.kind === "thinking") return thinkingSummary(step, durationMs, t);
-	if (step.kind === "progress") return compactText(step.text ?? title) || t("chat.trace.steps.progress", "进度");
-	if (step.kind === "tool") {
-		const summary = toolSummary(step, t);
-		if (step.status === "error") return `${t("chat.trace.status.error", "失败")} · ${summary}`;
-		if (step.status === "preparing" || step.status === "running") return `${t("chat.trace.status.running", "执行中")} · ${summary}`;
-		if (step.status === "waiting") return t("chat.trace.status.waiting", "等待你的回答");
-		return summary;
-	}
-	return title;
-}
-
-function shimmerTitleFor(step: ChatTraceStep, t: TFunction): string | undefined {
-	if (step.kind === "thinking" && step.status === "active") return t("chat.trace.thinking.inProgress", "思考中");
-	if (step.kind === "tool" && (step.status === "active" || step.status === "preparing" || step.status === "running")) {
-		return step.toolName?.trim() || localizedStepTitle(step, t);
-	}
-	return undefined;
-}
-
-function TraceRow({ step, now, isCurrentLiveStep, expanded, onToggle, t, onOpenSkill }: {
+/** Shared summary content for both standalone TraceRow and live TraceRunRow preview header. */
+function TraceRowSummaryContent({
+	step,
+	isCurrentLiveStep,
+	expanded,
+	inPreview = false,
+	t,
+}: {
 	step: ChatTraceStep;
-	now: number;
 	isCurrentLiveStep: boolean;
 	expanded: boolean;
-	onToggle: () => void;
+	inPreview?: boolean;
 	t: TFunction;
-	onOpenSkill?: (skillName: string) => void;
 }) {
-	const durationMs = stepDuration(step, now);
+	const isLive = isOpenStatus(step.status);
+	const isThinking = step.kind === "thinking";
+	// Only tick live duration when expanded thinking actually displays it.
+	const needsLiveDuration = isThinking && isLive && expanded && step.durationMs === undefined && step.startedAt !== undefined;
+	const now = useLiveTickNow(needsLiveDuration);
+	// Collapsed live thinking omits live duration ticks and shows the rolling
+	// streaming line instead (matching ZCode's ReasoningTrigger).
+	const durationMs = isThinking && isLive && !expanded ? undefined : stepDuration(step, now);
 	const summary = rowSummary(step, durationMs, t);
-	const shimmerTitle = isCurrentLiveStep
-		? step.kind === "tool" ? summary : shimmerTitleFor(step, t)
+	const streamingThinkingSummary = isThinking && isLive && !expanded
+		? resolveThinkingStreamingSummary(step.text)
+		: null;
+	const shimmerTitle = isCurrentLiveStep || inPreview
+		? (step.kind === "tool" ? summary : shimmerTitleFor(step, t) ?? (inPreview ? summary : undefined))
 		: undefined;
 	const shimmerStart = shimmerTitle ? summary.indexOf(shimmerTitle) : -1;
 	const isShimmering = shimmerStart >= 0;
-	const isFullLineShimmer = isShimmering && step.kind === "tool";
+	const isFullLineShimmer = isShimmering && (step.kind === "tool" || (inPreview && !isThinking));
+	const iconStatus = statusIcon(step);
+
+	return (
+		<>
+			<span className="inno-trace-icon" data-trace-leading-icon="true">{iconFor(step)}</span>
+			<span
+				className={`inno-trace-row-title ${isShimmering ? "is-shimmering" : ""} ${streamingThinkingSummary ? "is-fixed-label" : ""}`}
+			>
+				{isFullLineShimmer ? (
+					<ShimmerText text={summary} fullLine />
+				) : isShimmering ? (
+					<>
+						{summary.slice(0, shimmerStart)}
+						<ShimmerText text={shimmerTitle!} />
+						{summary.slice(shimmerStart + shimmerTitle!.length)}
+					</>
+				) : summary}
+			</span>
+			{streamingThinkingSummary ? (
+				<StreamingSummaryLine
+					summaryKey={streamingThinkingSummary.key}
+					summaryText={streamingThinkingSummary.text}
+					enabled={!inPreview}
+				/>
+			) : null}
+			{!inPreview && iconStatus ? (
+				<Tooltip label={statusLabel(step.status, t)} tier="passive">
+					<span className={`inno-trace-status ${step.status}`}>{iconStatus}</span>
+				</Tooltip>
+			) : null}
+		</>
+	);
+}
+
+const TraceRow = memo(function TraceRow({
+	rowId,
+	step,
+	isCurrentLiveStep,
+	expanded,
+	onToggleId,
+	t,
+	onOpenSkill,
+}: {
+	rowId: string;
+	step: ChatTraceStep;
+	isCurrentLiveStep: boolean;
+	expanded: boolean;
+	onToggleId: (id: string) => void;
+	t: TFunction;
+	onOpenSkill?: (skillName: string) => void;
+}) {
+	const durationMs = step.kind === "thinking" && isOpenStatus(step.status) && !expanded
+		? undefined
+		: step.durationMs;
+	const summary = rowSummary(step, durationMs, t);
 	const isSystem = step.kind === "system";
 	const isLive = isOpenStatus(step.status);
+	// Failed tools retain kind="tool"; checking kind alone painted their
+	// error icon with the success color even though the row said “失败”.
+	const isError = step.kind === "error" || step.status === "error" || step.isError;
+	const isBreakpoint = step.eventType === "session_interrupted_resumed" && !step.text && !step.eventDetail;
+	const detailsId = useId();
+	if (isBreakpoint) {
+		return (
+			<div className="inno-trace-row is-system" data-trace-kind={step.kind}>
+				<div className="inno-trace-row-toggle cursor-default">
+					<TraceRowSummaryContent
+						step={step}
+						isCurrentLiveStep={false}
+						expanded={false}
+						t={t}
+					/>
+				</div>
+			</div>
+		);
+	}
 	return (
-		<div className={`inno-trace-row ${isSystem ? "is-system" : ""} ${step.kind === "error" ? "is-error" : ""} ${isLive ? "is-live" : ""}`}>
+		<div
+			className={`inno-trace-row ${isSystem ? "is-system" : ""} ${isError ? "is-error" : ""} ${isLive ? "is-live" : ""}`}
+			data-trace-kind={step.kind}
+		>
 			<button
 				type="button"
 				className="inno-trace-row-toggle"
 				aria-expanded={expanded}
+				aria-controls={detailsId}
 				aria-label={expanded
 					? t("chat.trace.row.collapse", "收起{{summary}}", { summary })
 					: t("chat.trace.row.expand", "展开{{summary}}", { summary })}
-				onClick={onToggle}
+				onClick={() => onToggleId(rowId)}
 			>
-				<span className="inno-trace-icon">{iconFor(step.kind, step.status)}</span>
-				<span
-					className={`inno-trace-row-title ${isShimmering ? "is-shimmering" : ""}`}
-				>
-					{isFullLineShimmer ? (
-						<span className="inno-trace-title-shimmer-target is-full-line">
-							{summary}
-							<span className="inno-trace-title-shimmer" aria-hidden="true">{summary}</span>
-						</span>
-					) : isShimmering ? (
-						<>
-							{summary.slice(0, shimmerStart)}
-							<span className="inno-trace-title-shimmer-target">
-								{shimmerTitle}
-								<span className="inno-trace-title-shimmer" aria-hidden="true">{shimmerTitle}</span>
-							</span>
-							{summary.slice(shimmerStart + shimmerTitle!.length)}
-						</>
-					) : summary}
-				</span>
-				<span className={`inno-trace-status ${step.status}`} title={statusLabel(step.status, t)}>{statusIcon(step.status)}</span>
-				<ChevronRight size={14} className={`inno-trace-chevron ${expanded ? "is-open" : ""}`} aria-hidden="true" />
+				<TraceRowSummaryContent
+					step={step}
+					isCurrentLiveStep={isCurrentLiveStep}
+					expanded={expanded}
+					t={t}
+				/>
+				<ChevronRight size={12} className={`inno-trace-chevron ${expanded ? "is-open" : ""}`} aria-hidden="true" />
 			</button>
-			{expanded ? <div className="inno-trace-row-details"><TraceDetails step={step} onOpenSkill={onOpenSkill} t={t} /></div> : null}
+			<TraceCollapsible open={expanded} id={detailsId}>
+				<div className="inno-trace-row-details">
+					<TraceDetails step={step} expanded={expanded} onOpenSkill={onOpenSkill} t={t} />
+				</div>
+			</TraceCollapsible>
 		</div>
 	);
-}
+});
 
-function TraceBody({ content }: { content: string }) {
+const TraceBody = memo(function TraceBody({ content }: { content: string }) {
 	const trimmed = content.trim();
 	if (!trimmed) return null;
 	return (
@@ -418,33 +309,47 @@ function TraceBody({ content }: { content: string }) {
 			<MarkdownArtifact content={trimmed} />
 		</div>
 	);
-}
+});
 
 /** Streamdown repairs incomplete Markdown and memoizes settled blocks while
  * streaming. What it does not guard is the row height: mid-stream swaps (the
  * Mermaid lazy fallback, the 64KB animation flip, async renderer fallbacks)
  * can momentarily render shorter and bounce the timeline. Pin the container
- * to its tallest observed height so transient reparses cannot shrink it. */
-function LiveTraceBody({ content, animate = true }: { content: string; animate?: boolean }) {
+ * only while this block is receiving text. A finished block can reflow while
+ * the turn waits for a questionnaire or continues with more work. */
+const LiveTraceBody = memo(function LiveTraceBody({ content, stabilizeHeight, animate }: { content: string; stabilizeHeight: boolean; animate: boolean }) {
 	const trimmed = content.trim();
 
-	const heightWatermarkRef = useRef(0);
-	const bodyObserverRef = useRef<ResizeObserver | null>(null);
 	const bodyRef = useCallback((el: HTMLDivElement | null) => {
-		bodyObserverRef.current?.disconnect();
-		bodyObserverRef.current = null;
-		if (!el) return;
-		heightWatermarkRef.current = 0;
-		el.style.minHeight = "";
-		const observer = new ResizeObserver(() => {
-			const height = el.offsetHeight;
-			if (height > heightWatermarkRef.current) heightWatermarkRef.current = height;
-			const minHeight = `${heightWatermarkRef.current}px`;
-			if (el.style.minHeight !== minHeight) el.style.minHeight = minHeight;
+		if (!el || !stabilizeHeight || typeof ResizeObserver === "undefined") return;
+		let tallestHeight = 0;
+		let measuredWidth: number | undefined;
+		const observer = new ResizeObserver((entries) => {
+			const entry = entries[0];
+			if (!entry) return;
+			// The watermark only protects reparses at the same line width. A
+			// narrow window's height must not become empty space after widening.
+			const width = entry.contentRect?.width;
+			if (typeof width === "number") {
+				if (width <= 0) return;
+				if (width !== measuredWidth) {
+					measuredWidth = width;
+					tallestHeight = 0;
+					el.style.minHeight = "";
+				}
+			}
+			const measured = entry.contentRect?.height;
+			const height = Math.ceil(typeof measured === "number" ? measured : el.offsetHeight);
+			if (height <= tallestHeight) return;
+			tallestHeight = height;
+			el.style.minHeight = `${height}px`;
 		});
 		observer.observe(el);
-		bodyObserverRef.current = observer;
-	}, []);
+		return () => {
+			observer.disconnect();
+			el.style.minHeight = "";
+		};
+	}, [stabilizeHeight]);
 
 	if (!trimmed) return null;
 	return (
@@ -452,47 +357,188 @@ function LiveTraceBody({ content, animate = true }: { content: string; animate?:
 			<MarkdownArtifact content={trimmed} streaming animate={animate} />
 		</div>
 	);
-}
+});
 
-function pendingQuestionTraceStep(questionId: string): ChatTraceStep {
-	return {
-		id: `tool:ask_user_question:${questionId}`,
-		kind: "tool",
-		status: "waiting",
-		title: "等待你的回答",
-		titleKey: "chat.trace.steps.waitingForAnswer",
-		toolCallId: questionId,
-		toolName: "ask_user_question",
-		questionId,
-	};
-}
+/**
+ * Consecutive process group (ZCode ConsecutiveSummaryGroup model):
+ * - When `isLiveTail && !expanded`, rolls the latest/active step in place on
+ *   one line via QueuedSummaryRoll so live turns stay compact.
+ * - Once closed (prose follows or turn settles) or when expanded, shows the
+ *   merged summary text and expands with a single shared guide rail and
+ *   bottom-following scroll mask.
+ */
+const TraceRunRow = memo(function TraceRunRow({
+	runId,
+	members,
+	isLiveTail,
+	currentLiveStep,
+	expanded,
+	onToggleId,
+	t,
+	children,
+}: {
+	runId: string;
+	members: IndexedTraceStep[];
+	isLiveTail: boolean;
+	currentLiveStep?: ChatTraceStep;
+	expanded: boolean;
+	onToggleId: (id: string) => void;
+	t: TFunction;
+	children: ReactNode;
+}) {
+	const { text, icon } = useMemo(
+		() => summarizeTraceRun(members.map((member) => member.step), t),
+		[members, t],
+	);
+	const contentId = useId();
+	const activeMember = useMemo(
+		() => [...members].reverse().find((member) => isOpenStatus(member.step.status)) ?? members.at(-1)!,
+		[members],
+	);
+	const hasActiveMember = isOpenStatus(activeMember.step.status);
+	const showLivePreview = isLiveTail && !expanded;
+	// Only auto-scroll to the bottom for an active trailing group; settled runs open at the top.
+	const scroll = useBottomFollowingScroll(
+		expanded,
+		`${members.length}:${activeMember.step.id}:${activeMember.step.text?.length ?? 0}`,
+		isLiveTail,
+	);
 
-export function AgentTraceTimeline({
+	return (
+		<div className="inno-trace-run" data-run-live={isLiveTail ? "true" : "false"}>
+			<button
+				type="button"
+				className="inno-trace-row-toggle"
+				aria-expanded={expanded}
+				aria-controls={contentId}
+				aria-label={expanded
+					? t("chat.trace.row.collapse", "收起{{summary}}", { summary: text })
+					: t("chat.trace.row.expand", "展开{{summary}}", { summary: text })}
+				onClick={() => onToggleId(runId)}
+			>
+				{showLivePreview ? (
+					<QueuedSummaryRoll
+						contentKey={`run-preview:${activeMember.index}:${activeMember.step.id}`}
+						refreshVersion={activeMember.step}
+						enabled={isLiveTail}
+						className="inno-trace-run-preview"
+					>
+						<span className="inno-trace-run-preview-line">
+							<TraceRowSummaryContent
+								step={activeMember.step}
+								isCurrentLiveStep={activeMember.step === currentLiveStep || isLiveTail}
+								expanded={false}
+								inPreview
+								t={t}
+							/>
+						</span>
+					</QueuedSummaryRoll>
+				) : (
+					<>
+						<span className="inno-trace-icon"><TraceIcon kind={icon} /></span>
+						<span className={`inno-trace-row-title ${isLiveTail && !hasActiveMember ? "is-shimmering" : ""}`}>
+							{isLiveTail && !hasActiveMember ? <ShimmerText text={text} fullLine /> : text}
+						</span>
+					</>
+				)}
+				<ChevronRight size={12} className={`inno-trace-chevron ${expanded ? "is-open" : ""}`} aria-hidden="true" />
+			</button>
+			<TraceCollapsible open={expanded} id={contentId}>
+				<div
+					ref={scroll.scrollRef}
+					className="inno-trace-run-scroll"
+					data-scroll-mask={scroll.maskData}
+					onScroll={scroll.onScroll}
+					style={scroll.maskStyle}
+				>
+					<div ref={scroll.contentRef} className="inno-trace-run-members">
+						{children}
+					</div>
+				</div>
+			</TraceCollapsible>
+		</div>
+	);
+});
+
+/** Bottom running indicator (source ChatLoading slot) with isolated 1s timer. */
+const TraceLiveFooter = memo(function TraceLiveFooter({
+	label,
+	startedAtMs,
+	locale,
+}: {
+	label: string;
+	startedAtMs?: number;
+	locale?: string;
+}) {
+	const transition = useUITransition("modal");
+	const now = useLiveTickNow(startedAtMs !== undefined);
+	const durationMs = liveDuration(startedAtMs, undefined, now);
+	return (
+		<motion.div
+			className="inno-trace-live-footer"
+			role="status"
+			initial={{ opacity: 0 }}
+			animate={{ opacity: 1 }}
+			transition={transition}
+		>
+			<WorkingLogo />
+			<span className="inno-trace-live-label is-shimmering"><ShimmerText text={label} /></span>
+			{durationMs !== undefined ? <span className="inno-trace-work-duration">{formatCompactDuration(durationMs, locale)}</span> : null}
+		</motion.div>
+	);
+});
+
+const NOOP_TOGGLE = () => undefined;
+
+// Live-to-settled pacing: after a live turn finishes streaming, hold a brief
+// breathing pause before simultaneously collapsing process rows and revealing
+// the "已完成" header so the total height changes monotonically in one smooth
+// transition instead of pulling prose up and then pushing it back down.
+const SETTLE_BREATHING_MS = 240;
+
+const EMPTY_QUESTIONNAIRES: AnsweredQuestionnaireView[] = [];
+
+type SettlePhase = "idle" | "breathing" | "header";
+
+export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	steps,
 	isSending = false,
+	isQueued = false,
 	startedAt,
 	finishedAt,
 	error,
 	terminalState,
+	foldOriginalQuestionStatus = false,
+	resumedQuestionTurn = false,
+	questionCancelled = false,
+	interruptedAt,
+	headerActions,
 	onOpenSkill,
 	showText = false,
 	liveBodies = false,
+	animateStreamingText = true,
 	fallbackText,
-	answeredQuestionnaires = [],
+	answeredQuestionnaires = EMPTY_QUESTIONNAIRES,
 	pendingQuestion,
 	trailingCard,
 }: AgentTraceTimelineProps) {
-	const { t } = useTranslation();
-	const [, setClock] = useState(0);
+	const reducedMotion = useReducedMotion();
+	const { t, i18n } = useTranslation();
+	const locale = i18n?.language;
 	const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+	const wasLiveRef = useRef(isSending);
+	if (isSending) wasLiveRef.current = true;
+	const [settlePhase, setSettlePhase] = useState<SettlePhase>(() => (isSending ? "idle" : "header"));
+	const processListId = useId();
+	const toggle = useCallback((id: string) => {
+		setExpanded((current) => {
+			const next = new Set(current);
+			if (next.has(id)) next.delete(id);
+			else next.add(id);
+			return next;
+		});
+	}, []);
 
-	useEffect(() => {
-		if (!isSending) return;
-		const timer = window.setInterval(() => setClock((value) => value + 1), 1_000);
-		return () => window.clearInterval(timer);
-	}, [isSending]);
-
-	const now = Date.now();
 	const visibleSteps = useMemo(() => {
 		const nextSteps = visibleTraceSteps(steps);
 		const normalizedError = error?.trim().toLowerCase();
@@ -534,94 +580,361 @@ export function AgentTraceTimeline({
 
 	const started = parseTraceTime(startedAt);
 	const finished = parseTraceTime(finishedAt);
-	const durationMs = isSending
-		? liveDuration(started, undefined, now)
-		: liveDuration(started, finished, now);
-	const showHeader = isSending || Boolean(error) || processSteps.length > 0;
-	const hasUnmatchedQuestionnaires = answeredQuestionnaires.some((view) => !matchedQuestionnaireIds.has(view.tool.toolCallId));
-	if (!showHeader && !flowSteps.length && !showFallbackText && !hasUnmatchedQuestionnaires && !pendingQuestion && !trailingCard) return null;
+	const settledDurationMs = !isSending ? liveDuration(started, finished, finished ?? Date.now()) : undefined;
+
 	// The step status is the source of truth for the live indicator. During a
 	// question pause or a reconnect, `isSending` can briefly be false while the
 	// trace still correctly reports a running/waiting step.
-	const currentLiveStep = [...processSteps].reverse().find((step) => isOpenStatus(step.status));
+	const currentLiveStep = useMemo(
+		() => [...processSteps].reverse().find((step) => isOpenStatus(step.status)),
+		[processSteps],
+	);
+	// A timeline restored with an open step already shows its rows. Preserve that
+	// visible state when the step closes instead of folding it under a new header.
+	const [processExpansionOverride, setProcessExpansionOverride] = useState<boolean | null>(
+		() => !isSending && !foldOriginalQuestionStatus && currentLiveStep ? true : null,
+	);
+	const hasBlockingInteraction = Boolean(pendingQuestion || trailingCard);
+	const settled = !isSending && !currentLiveStep && !hasBlockingInteraction;
+	// Any turn with at least one process step gets the clickable "已完成"
+	// header + divider and folds by default once settled, so single-step turns
+	// (e.g. skill preload only) stay visually and interactively consistent with
+	// multi-step turns.
+	const canCollapseProcess = processSteps.length >= 1;
+	useEffect(() => {
+		if (!settled) {
+			setSettlePhase("idle");
+			return;
+		}
+		if (!wasLiveRef.current || reducedMotion) {
+			setSettlePhase("header");
+			return;
+		}
+		setSettlePhase("breathing");
+		const settleTimer = setTimeout(() => {
+			setSettlePhase("header");
+		}, SETTLE_BREATHING_MS);
+		return () => {
+			clearTimeout(settleTimer);
+		};
+	}, [settled, reducedMotion]);
 
-	const toggle = (id: string) => {
-		setExpanded((current) => {
-			const next = new Set(current);
-			if (next.has(id)) next.delete(id);
-			else next.add(id);
-			return next;
-		});
+	// Active prose already communicates progress. Keep the footer for waiting,
+	// thinking, and tool work, but not below rapidly wrapping Markdown.
+	const lastFlowStep = flowSteps.at(-1);
+	const isStreamingProse = isSending
+		&& !currentLiveStep
+		&& ((lastFlowStep !== undefined && isTextKind(lastFlowStep.kind) && Boolean(lastFlowStep.text?.trim())) || showFallbackText);
+	const showLiveFooter = isSending && !hasBlockingInteraction && !isStreamingProse;
+	const canShowSettledHeader = !isSending
+		&& (Boolean(error) || processSteps.length > 0 || foldOriginalQuestionStatus
+			|| terminalState?.status === "aborted");
+	const showSettledHeader = canShowSettledHeader && (!wasLiveRef.current || settlePhase === "header");
+	// Give the header a closed layout during the pause so it can open on the
+	// same commit as the process rows close, without waiting for a mount frame.
+	const prepareSettledHeader = canShowSettledHeader && wasLiveRef.current && !reducedMotion;
+	const hasUnmatchedQuestionnaires = answeredQuestionnaires.some((view) => !matchedQuestionnaireIds.has(view.tool.toolCallId));
+
+	const hasTrailingContent = Boolean(trailingCard || (pendingQuestion && pendingQuestionIndex < 0)
+		|| showFallbackText || (showText && hasUnmatchedQuestionnaires));
+	const foldedFlow = useMemo(
+		() => foldTraceFlow(
+			flowSteps.map((step, index) => ({ step, index })),
+			isSending || currentLiveStep !== undefined,
+			hasTrailingContent,
+		).flatMap((item) => item.type === "run" && item.isLiveTail
+			? item.members.map(({ step, index }) => ({ type: "step" as const, step, index }))
+			: [item]),
+		[flowSteps, isSending, currentLiveStep, hasTrailingContent],
+	);
+	// Key prose blocks by their ordinal position among text steps rather than
+	// step.id/raw index so streaming-to-canonical handoff keeps the exact same
+	// LiveTraceBody / Streamdown instance mounted even if step IDs normalize.
+	const textOrdinalByIndex = useMemo(() => {
+		const map = new Map<number, number>();
+		let ordinal = 0;
+		for (let i = 0; i < flowSteps.length; i += 1) {
+			if (isTextKind(flowSteps[i]!.kind)) {
+				map.set(i, ordinal);
+				ordinal += 1;
+			}
+		}
+		return map;
+	}, [flowSteps]);
+	const flowItemKeys = useContinuousGroupKeys(foldedFlow, (item) =>
+		item.type === "step"
+			? {
+				kind: item.step.kind,
+				memberKeys: [`${item.index}:${item.step.id}`],
+				fixedKey: isTextKind(item.step.kind)
+					? `trace-body:${textOrdinalByIndex.get(item.index) ?? item.index}`
+					: `trace-row:${item.index}:${item.step.id}`,
+			}
+			: {
+				kind: "run",
+				memberKeys: item.members.map((member) => `${member.index}:${member.step.id}`),
+			},
+	);
+
+	if (!canShowSettledHeader && !showLiveFooter && !flowSteps.length && !showFallbackText && !hasUnmatchedQuestionnaires && !pendingQuestion && !trailingCard) {
+		return null;
+	}
+
+	// Keep process rows wrapped in TraceCollapsible once there is >=1 process
+	// step (even while live) so settling transitions the same collapsible from
+	// open=true to open=false and plays the smooth collapse animation instead of
+	// abruptly unmounting the rows above the prose.
+	const hasCollapsibleProcess = foldOriginalQuestionStatus || (settled && canCollapseProcess);
+	const collapseSettledProcess = foldOriginalQuestionStatus || (hasCollapsibleProcess
+		&& (!wasLiveRef.current || settlePhase === "header"));
+	const autoCollapseQuestions = !isSending && (!wasLiveRef.current || settlePhase === "header");
+	const processExpanded = !hasCollapsibleProcess
+		? true
+		: processExpansionOverride !== null
+			? processExpansionOverride
+			: !collapseSettledProcess;
+	const interruptedLabel = formatInterruptTime(interruptedAt);
+	const workStatus = workStatusText(
+		isSending,
+		terminalState,
+		visibleSteps,
+		t,
+		error,
+		resumedQuestionTurn,
+		questionCancelled,
+		Boolean(pendingQuestion),
+		Boolean(interruptedLabel),
+	);
+	const workStatusContent = (
+		<>
+			<span>{workStatus}</span>
+			{!foldOriginalQuestionStatus && settledDurationMs !== undefined ? <span className="inno-trace-work-duration">{formatCompactDuration(settledDurationMs, locale)}</span> : null}
+			{interruptedLabel ? (
+				<span className="inno-trace-work-duration">
+					· {t("chat.trace.workStatus.interruptedAt", "{{time}} 曾中断", { time: interruptedLabel })}
+				</span>
+			) : null}
+		</>
+	);
+
+	const renderStepRow = (step: ChatTraceStep, index: number, insideRun = false): ReactNode => {
+		if (isTextKind(step.kind)) {
+			const bodyKey = `trace-body:${textOrdinalByIndex.get(index) ?? index}`;
+			if (isSending || liveBodies) {
+				return <LiveTraceBody key={bodyKey} content={step.text ?? ""} stabilizeHeight={isSending || liveBodies} animate={isSending && animateStreamingText} />;
+			}
+			return <TraceBody key={bodyKey} content={step.text ?? ""} />;
+		}
+		const rowId = `trace-row:${index}:${step.id}`;
+		const questionnaire = showText && step.kind === "tool" && step.toolCallId
+			? questionnaireByToolCallId.get(step.toolCallId)
+			: undefined;
+		const rowNode = (
+			<TraceRow
+				rowId={rowId}
+				step={step}
+				isCurrentLiveStep={step === currentLiveStep}
+				expanded={expanded.has(rowId)}
+				onToggleId={toggle}
+				t={t}
+				onOpenSkill={onOpenSkill}
+			/>
+		);
+		if (insideRun) {
+			return (
+				<Fragment key={rowId}>
+					{rowNode}
+					{pendingQuestionIndex === index ? (
+						<div className="inno-trace-questionnaire inno-trace-questionnaire--pending">
+							{pendingQuestion!.card}
+						</div>
+					) : null}
+					{questionnaire ? (
+						<div className="inno-trace-questionnaire">
+							<AnsweredQuestionCard
+								questionnaire={questionnaire.questionnaire}
+								restored={questionnaire.restored}
+								createdAt={questionnaire.createdAt}
+								collapsible
+								autoCollapse={autoCollapseQuestions}
+							/>
+						</div>
+					) : null}
+				</Fragment>
+			);
+		}
+		return rowNode;
 	};
 
-	return (
-		<div className="inno-trace-timeline" aria-label={t("chat.trace.timeline", "工作过程")}>
-			{showHeader ? (
-				<div className="inno-trace-work-status">
-					<Clock3 size={14} aria-hidden="true" />
-					<span>{workStatusText(isSending, terminalState, visibleSteps, t, error)}</span>
-					{durationMs !== undefined ? <span>· {formatDuration(durationMs, t)}</span> : null}
+	// Process groups collapse independently around prose and questionnaire anchors.
+	const renderedFlow: ReactNode[] = [];
+	let pendingCollapsibleNodes: ReactNode[] = [];
+	let pendingCollapsibleKey: string | null = null;
+
+	const flushPendingCollapsible = () => {
+		if (!pendingCollapsibleNodes.length) return;
+		const groupKey = `group:${pendingCollapsibleKey}`;
+		renderedFlow.push(
+			<TraceCollapsible key={`collapsible-${groupKey}`} open={processExpanded}>
+				{processExpanded ? pendingCollapsibleNodes : null}
+			</TraceCollapsible>,
+		);
+		pendingCollapsibleNodes = [];
+		pendingCollapsibleKey = null;
+	};
+
+	const closeCurrentStage = () => {
+		flushPendingCollapsible();
+	};
+
+	const pushCollapsible = (key: string, node: ReactNode) => {
+		if (!hasCollapsibleProcess) {
+			renderedFlow.push(node);
+			return;
+		}
+		if (pendingCollapsibleKey === null) pendingCollapsibleKey = key;
+		pendingCollapsibleNodes.push(node);
+	};
+
+	foldedFlow.forEach((item, itemIndex) => {
+		const itemKey = flowItemKeys[itemIndex]!;
+		if (item.type === "run") {
+			const runNode = (
+				<TraceRunRow
+					key={itemKey}
+					runId={itemKey}
+					members={item.members}
+					isLiveTail={item.isLiveTail}
+					currentLiveStep={currentLiveStep}
+					expanded={expanded.has(itemKey)}
+					onToggleId={toggle}
+					t={t}
+				>
+					{item.members.map(({ step, index }) => renderStepRow(step, index, true))}
+				</TraceRunRow>
+			);
+			pushCollapsible(itemKey, runNode);
+			return;
+		}
+
+		const { step, index } = item;
+		if (isTextKind(step.kind)) {
+			closeCurrentStage();
+			// Keep prose bodies directly in the normal flow outside process stages so
+			// Markdown/code/chart fibers stay mounted and razor sharp during toggles.
+			renderedFlow.push(renderStepRow(step, index));
+			return;
+		}
+		const rowId = `trace-row:${index}:${step.id}`;
+		const questionnaire = showText && step.kind === "tool" && step.toolCallId
+			? questionnaireByToolCallId.get(step.toolCallId)
+			: undefined;
+		pushCollapsible(rowId, <Fragment key={rowId}>{renderStepRow(step, index)}</Fragment>);
+		if (pendingQuestionIndex === index) {
+			closeCurrentStage();
+			renderedFlow.push(
+				<div
+					key={`${rowId}:pending-q`}
+					className="inno-trace-questionnaire inno-trace-questionnaire--pending"
+				>
+					{pendingQuestion!.card}
+				</div>,
+			);
+		}
+		if (questionnaire) {
+			closeCurrentStage();
+			renderedFlow.push(
+				<div
+					key={`${rowId}:q`}
+					className="inno-trace-questionnaire"
+				>
+					<AnsweredQuestionCard
+						questionnaire={questionnaire.questionnaire}
+						restored={questionnaire.restored}
+						createdAt={questionnaire.createdAt}
+						collapsible
+						autoCollapse={autoCollapseQuestions}
+					/>
+				</div>,
+			);
+		}
+	});
+	closeCurrentStage();
+
+	const handleToggleProcessExpanded = () => {
+		setProcessExpansionOverride(!processExpanded);
+	};
+
+	const settledHeaderNode = (
+		<TraceCollapsible open={showSettledHeader} keepMounted={prepareSettledHeader}>
+			{hasCollapsibleProcess ? (
+				<div className={foldOriginalQuestionStatus ? "inno-trace-settled-header flex items-center gap-1" : "inno-trace-settled-header"}>
+					<button
+						type="button"
+						className="inno-trace-work-status inno-trace-process-toggle"
+						aria-expanded={processExpanded}
+						aria-controls={processListId}
+						aria-label={processExpanded
+							? t("chat.trace.process.collapse", "收起工作过程（{{count}} 个步骤）", { count: processSteps.length })
+							: t("chat.trace.process.expand", "展开工作过程（{{count}} 个步骤）", { count: processSteps.length })}
+						onClick={handleToggleProcessExpanded}
+					>
+						{workStatusContent}
+						<ChevronRight size={12} className={`inno-trace-chevron ${processExpanded ? "is-open" : ""}`} aria-hidden="true" />
+					</button>
+					{headerActions}
 				</div>
-			) : null}
-			<div className={showText ? "inno-trace-flow" : "inno-trace-list"} role="list">
-				{flowSteps.map((step, index) => {
-					if (isTextKind(step.kind)) {
-						if (isSending) return <LiveTraceBody key={`trace-body:${index}:${step.id}`} content={step.text ?? ""} />;
-						if (liveBodies) return <LiveTraceBody key={`trace-body:${index}:${step.id}`} content={step.text ?? ""} animate={false} />;
-						return <TraceBody key={`trace-body:${index}:${step.id}`} content={step.text ?? ""} />;
-					}
-					const rowId = `trace-row:${index}:${step.id}`;
-					const questionnaire = showText && step.kind === "tool" && step.toolCallId
-						? questionnaireByToolCallId.get(step.toolCallId)
-						: undefined;
-					return (
-						<Fragment key={rowId}>
-							<TraceRow
-								step={step}
-								now={now}
-								isCurrentLiveStep={step === currentLiveStep}
-								expanded={expanded.has(rowId)}
-								onToggle={() => toggle(rowId)}
-								t={t}
-								onOpenSkill={onOpenSkill}
-							/>
-							{pendingQuestionIndex === index ? (
-								<div className="inno-trace-questionnaire">
-									{pendingQuestion!.card}
-								</div>
-							) : null}
-							{questionnaire ? (
-								<div className="inno-trace-questionnaire">
-									<AnsweredQuestionCard questionnaire={questionnaire.questionnaire} />
-								</div>
-							) : null}
-						</Fragment>
-					);
-				})}
+			) : (
+				<div className="inno-trace-work-status">{workStatusContent}</div>
+			)}
+		</TraceCollapsible>
+	);
+
+	return (
+		<div
+			className="inno-trace-timeline"
+			aria-label={t("chat.trace.timeline", "工作过程")}
+		>
+			{settledHeaderNode}
+			<div id={processListId} className={showText ? "inno-trace-flow" : "inno-trace-list"} role="list">
+				{renderedFlow}
 				{pendingQuestion && pendingQuestionIndex < 0 ? (
 					<>
 						<TraceRow
+							rowId={`pending-question:${pendingQuestion.questionId}`}
 							step={pendingQuestionTraceStep(pendingQuestion.questionId)}
-							now={now}
 							isCurrentLiveStep
 							expanded={false}
-							onToggle={() => undefined}
+							onToggleId={NOOP_TOGGLE}
 							t={t}
 							onOpenSkill={onOpenSkill}
 						/>
-						<div className="inno-trace-questionnaire">
+						<div className="inno-trace-questionnaire inno-trace-questionnaire--pending">
 							{pendingQuestion.card}
 						</div>
 					</>
 				) : null}
 				{showFallbackText ? (
-					<div className="inno-trace-fallback-body">
-						<TraceBody content={fallbackText ?? ""} />
-					</div>
+					isSending || liveBodies ? (
+						<LiveTraceBody key="trace-body:0" content={fallbackText ?? ""} stabilizeHeight={isSending || liveBodies} animate={isSending && animateStreamingText} />
+					) : (
+						<div className="inno-trace-fallback-body">
+							<TraceBody content={fallbackText ?? ""} />
+						</div>
+					)
 				) : null}
 				{showText ? answeredQuestionnaires.filter((view) => !matchedQuestionnaireIds.has(view.tool.toolCallId)).map((view) => (
-					<div className="inno-trace-questionnaire" key={`questionnaire:${view.tool.toolCallId}`}>
-						<AnsweredQuestionCard questionnaire={view.questionnaire} />
+					<div
+						className="inno-trace-questionnaire"
+						key={`questionnaire:${view.tool.toolCallId}`}
+					>
+						<AnsweredQuestionCard
+							questionnaire={view.questionnaire}
+							restored={view.restored}
+							createdAt={view.createdAt}
+							collapsible
+							autoCollapse={autoCollapseQuestions}
+						/>
 					</div>
 				)) : null}
 				{trailingCard ? (
@@ -630,6 +943,13 @@ export function AgentTraceTimeline({
 					</div>
 				) : null}
 			</div>
+			<TraceCollapsible open={showLiveFooter}>
+				<TraceLiveFooter
+					label={isQueued ? t("common.queueItemQueued", "排队中") : t("chat.trace.processed", "处理中")}
+					startedAtMs={isQueued ? undefined : started}
+					locale={locale}
+				/>
+			</TraceCollapsible>
 		</div>
 	);
-}
+});

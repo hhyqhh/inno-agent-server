@@ -3,6 +3,11 @@ import { Fragment, useCallback, useContext, useEffect, useId, useRef, useState, 
 import { useTranslation } from "react-i18next";
 import { mermaid, type MermaidConfig } from "@streamdown/mermaid";
 import { StreamdownContext, type CustomRendererProps } from "streamdown";
+import { SegmentedControl } from "../ui/index.js";
+import { themeStore } from "../../stores/theme-store.js";
+import { useStoreSnapshot } from "../hooks.js";
+import { sanitizeSvgMarkup } from "../../utils/sanitize-markup.js";
+import { RestrictedHtmlFrame, SVG_PREVIEW_STYLE } from "./ArtifactRenderers.js";
 import {
 	downloadBlob,
 	MarkdownFullscreenDialog,
@@ -12,17 +17,97 @@ import {
 	ToolbarIconButton,
 	ToolbarMenu,
 	ToolbarMenuItem,
-	ToolbarSegmentedButton,
 	markdownControlEnabled,
 	markdownToolbarEnabled,
 } from "./shared.js";
 
-const MERMAID_CONFIG = {
-	securityLevel: "strict",
-	startOnLoad: false,
-	suppressErrorRendering: true,
-	fontFamily: "inherit",
-} satisfies MermaidConfig;
+// Serialize Mermaid renders globally (modeled on zai-org/ZCode mermaid-block.tsx):
+// Mermaid mutates global initialize/DOM state during render(), so concurrent
+// renders in the same message otherwise race on theme/diagram configuration.
+let mermaidRenderQueue: Promise<unknown> = Promise.resolve();
+function enqueueMermaidRender<T>(task: () => Promise<T>): Promise<T> {
+	const run = mermaidRenderQueue.then(task, task);
+	mermaidRenderQueue = run.then(() => undefined, () => undefined);
+	return run;
+}
+
+const MERMAID_COLOR_SENTINEL = "#010203";
+
+/**
+ * Normalize CSS theme tokens (including Tailwind v4 `oklab`/`color-mix`) to
+ * classic `rgb()`/`rgba()` strings via a 1x1 canvas because Mermaid's internal
+ * `khroma` color parser rejects modern CSS color functions.
+ */
+function resolveThemeCssColor(variableName: string, fallback: string): string {
+	if (typeof document === "undefined" || !document.body) return fallback;
+	const probe = document.createElement("span");
+	probe.style.color = `var(${variableName})`;
+	probe.style.position = "absolute";
+	probe.style.visibility = "hidden";
+	probe.style.pointerEvents = "none";
+	document.body.appendChild(probe);
+	try {
+		const computed = getComputedStyle(probe).color;
+		if (!computed) return fallback;
+		const canvas = document.createElement("canvas");
+		canvas.width = 1;
+		canvas.height = 1;
+		const ctx = canvas.getContext("2d", { willReadFrequently: true });
+		if (!ctx) return fallback;
+		ctx.globalCompositeOperation = "copy";
+		ctx.clearRect(0, 0, 1, 1);
+		ctx.fillStyle = MERMAID_COLOR_SENTINEL;
+		const sentinel = ctx.fillStyle;
+		ctx.fillStyle = computed;
+		if (ctx.fillStyle === sentinel) return fallback;
+		ctx.fillRect(0, 0, 1, 1);
+		const [r = 0, g = 0, b = 0, a = 255] = ctx.getImageData(0, 0, 1, 1).data;
+		const alpha = +(a / 255).toFixed(3);
+		return alpha >= 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${alpha})`;
+	} catch {
+		return fallback;
+	} finally {
+		probe.remove();
+	}
+}
+
+function buildMermaidConfig(colorMode: "light" | "dark"): MermaidConfig {
+	const dark = colorMode === "dark";
+	const background = resolveThemeCssColor("--inno-surface", dark ? "#303030" : "#ffffff");
+	const surface = resolveThemeCssColor("--inno-surface-muted", dark ? "#27272a" : "#f4f4f5");
+	const text = resolveThemeCssColor("--inno-text", dark ? "#f4f4f5" : "#18181b");
+	const border = resolveThemeCssColor("--inno-border-strong", dark ? "#52525b" : "#d4d4d8");
+	const subtle = resolveThemeCssColor("--inno-text-muted", dark ? "#a1a1aa" : "#52525b");
+	return {
+		// htmlLabels: false avoids `<foreignObject>` HTML labels, reducing SVG XSS
+		// surface and keeping downloaded `.svg` diagrams portable across viewers.
+		htmlLabels: false,
+		securityLevel: "strict",
+		startOnLoad: false,
+		suppressErrorRendering: true,
+		fontFamily: "inherit",
+		theme: "base",
+		themeVariables: {
+			darkMode: dark,
+			background: "transparent",
+			primaryColor: surface,
+			primaryTextColor: text,
+			primaryBorderColor: border,
+			lineColor: subtle,
+			secondaryColor: background,
+			tertiaryColor: surface,
+			textColor: text,
+			mainBkg: surface,
+			nodeBorder: border,
+			clusterBkg: background,
+			clusterBorder: border,
+			edgeLabelBackground: background,
+			actorBkg: background,
+			actorBorder: border,
+			actorTextColor: text,
+		},
+	};
+}
 
 type MermaidView = "chart" | "code";
 type MermaidPan = { x: number; y: number };
@@ -56,8 +141,7 @@ function MermaidToolbar({
 	onCopy,
 	onDownload,
 	onFullscreen,
-	onMoreToggle,
-	onMoreClose,
+	onMoreOpenChange,
 	canDownload,
 	canReset,
 	canCopy,
@@ -78,8 +162,7 @@ function MermaidToolbar({
 	onCopy: () => void | Promise<void>;
 	onDownload: () => void;
 	onFullscreen: () => void;
-	onMoreToggle: () => void;
-	onMoreClose: () => void;
+	onMoreOpenChange: (open: boolean) => void;
 	canDownload: boolean;
 	canReset: boolean;
 	canCopy: boolean;
@@ -94,10 +177,16 @@ function MermaidToolbar({
 	const panZoomDisabled = view === "code";
 	return (
 		<MarkdownToolbar label={t("markdown.mermaidView", "Mermaid 视图")}>
-			<div className="inno-markdown-toolbar-group inno-markdown-toolbar-group--modes" role="tablist" aria-label={t("markdown.mermaidView", "Mermaid 视图")}>
-					<ToolbarSegmentedButton label={t("markdown.mermaidChart", "图表")} showLabel selected={view === "chart"} onClick={() => onViewChange("chart")}><Workflow size={14} /></ToolbarSegmentedButton>
-					<ToolbarSegmentedButton label={t("markdown.mermaidCode", "代码")} showLabel selected={view === "code"} onClick={() => onViewChange("code")}><Code2 size={14} /></ToolbarSegmentedButton>
-			</div>
+			<SegmentedControl
+				variant="toolbar"
+				ariaLabel={t("markdown.mermaidView", "Mermaid 视图")}
+				value={view}
+				onValueChange={onViewChange}
+				items={[
+					{ value: "chart", ariaLabel: t("markdown.mermaidChart", "图表"), label: <><Workflow size={14} /><span className="inno-markdown-toolbar-button-label">{t("markdown.mermaidChart", "图表")}</span></> },
+					{ value: "code", ariaLabel: t("markdown.mermaidCode", "代码"), label: <><Code2 size={14} /><span className="inno-markdown-toolbar-button-label">{t("markdown.mermaidCode", "代码")}</span></> },
+				]}
+			/>
 			{panZoomEnabled ? (
 				<>
 					<MarkdownToolbarGroup>
@@ -113,13 +202,16 @@ function MermaidToolbar({
 					{copyEnabled ? <ToolbarIconButton label={copied ? t("markdown.copied", "已复制") : t("markdown.copyCode", "复制代码")} showLabel disabled={!canCopy} onClick={onCopy}>
 						{copied ? <Check size={14} /> : <Copy size={14} />}
 					</ToolbarIconButton> : null}
-					{hasMoreActions ? <div className="inno-markdown-toolbar-menu-anchor">
-							<ToolbarIconButton label={t("markdown.moreTools", "更多")} showLabel menu expanded={moreOpen} aria-controls={moreId} onClick={onMoreToggle}><MoreHorizontal size={14} /></ToolbarIconButton>
-						<ToolbarMenu id={moreId} open={moreOpen} onClose={onMoreClose} label={t("markdown.moreTools", "更多")}>
+					{hasMoreActions ? <ToolbarMenu
+						trigger={<ToolbarIconButton label={t("markdown.moreTools", "更多")} showLabel menu expanded={moreOpen} aria-controls={moreId}><MoreHorizontal size={14} /></ToolbarIconButton>}
+						id={moreId}
+						open={moreOpen}
+						onOpenChange={onMoreOpenChange}
+						label={t("markdown.moreTools", "更多")}
+					>
 							{downloadEnabled ? <ToolbarMenuItem label={t("markdown.downloadDiagram", "下载图表")} disabled={!canDownload} onClick={onDownload}><Download size={14} /></ToolbarMenuItem> : null}
 							{fullscreenEnabled && !isFullscreen ? <ToolbarMenuItem label={t("markdown.fullscreen", "全屏查看")} onClick={onFullscreen}><Maximize2 size={14} /></ToolbarMenuItem> : null}
-						</ToolbarMenu>
-					</div> : null}
+					</ToolbarMenu> : null}
 				</MarkdownToolbarGroup>
 			) : null}
 		</MarkdownToolbar>
@@ -249,7 +341,15 @@ function MermaidSurface({
 				>
 					{loading ? <div className="inno-mermaid-status" role="status"><span className="inno-mermaid-spinner" aria-hidden="true" />{loadingLabel}</div> : null}
 					{!loading && error ? <div className="inno-mermaid-status" role="status">{errorLabel}</div> : null}
-					{!loading && !error && svg ? <div className="inno-mermaid-chart-svg" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }} dangerouslySetInnerHTML={{ __html: svg }} /> : null}
+					{!loading && !error && svg ? (
+						<div className="inno-mermaid-chart-svg" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}>
+							<RestrictedHtmlFrame
+								title={chartLabel}
+								html={`${SVG_PREVIEW_STYLE}${svg}`}
+								className="inno-mermaid-chart-svg-frame"
+							/>
+						</div>
+					) : null}
 				</div>
 			)}
 		</div>
@@ -258,6 +358,7 @@ function MermaidSurface({
 
 export function MermaidArtifactRenderer({ code, isIncomplete }: CustomRendererProps) {
 	const { t } = useTranslation();
+	const colorMode = useStoreSnapshot(themeStore, () => themeStore.current);
 	const streamdownContext = useContext(StreamdownContext);
 	const toolbarEnabled = markdownToolbarEnabled(streamdownContext.controls, "mermaid");
 	const copyEnabled = markdownControlEnabled(streamdownContext.controls, "mermaid", "copy");
@@ -303,10 +404,17 @@ export function MermaidArtifactRenderer({ code, isIncomplete }: CustomRendererPr
 		setLoading(true);
 		setError(false);
 		if (!viewPinnedRef.current) setViewState("chart");
-		void mermaid.getMermaid(MERMAID_CONFIG).render(renderId, code)
+		void enqueueMermaidRender(() => mermaid.getMermaid(buildMermaidConfig(colorMode)).render(renderId, code))
 			.then((result) => {
 				if (!active) return;
-				setSvg(result.svg);
+				const safeSvg = sanitizeSvgMarkup(result.svg);
+				if (!safeSvg) {
+					setSvg(null);
+					setLoading(false);
+					setError(true);
+					return;
+				}
+				setSvg(safeSvg);
 				setLoading(false);
 				setZoom(1);
 				setPan({ x: 0, y: 0 });
@@ -319,7 +427,7 @@ export function MermaidArtifactRenderer({ code, isIncomplete }: CustomRendererPr
 			});
 
 		return () => { active = false; };
-	}, [code, isIncomplete, renderId]);
+	}, [code, colorMode, isIncomplete, renderId]);
 
 	const handleDownload = useCallback(() => {
 		if (svg) {
@@ -363,7 +471,8 @@ export function MermaidArtifactRenderer({ code, isIncomplete }: CustomRendererPr
 			view={view}
 			zoom={zoom}
 			isFullscreen={isFullscreen}
-			moreOpen={moreOpen}
+			// Keep the background toolbar from opening a second portaled menu.
+			moreOpen={moreOpen && isFullscreen === fullscreen}
 			moreId={id}
 			onViewChange={setView}
 			onZoomChange={(delta) => setZoom((value) => clampMermaidZoom(value + delta))}
@@ -371,8 +480,7 @@ export function MermaidArtifactRenderer({ code, isIncomplete }: CustomRendererPr
 			onCopy={() => void handleCopy()}
 			onDownload={handleDownload}
 			onFullscreen={openFullscreen}
-			onMoreToggle={() => setMoreOpen((value) => !value)}
-			onMoreClose={() => setMoreOpen(false)}
+			onMoreOpenChange={setMoreOpen}
 			canDownload={Boolean(code.trim())}
 			canReset={zoom !== 1 || pan.x !== 0 || pan.y !== 0}
 			canCopy={Boolean(code.trim())}

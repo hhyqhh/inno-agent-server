@@ -1,8 +1,16 @@
-import type { WorkspaceMode } from "./app-store.js";
+export type WorkspaceMode = "collapsed" | "quarter" | "half" | "full";
 
-/** The chat should remain usable while optional panels are visible. */
-export const CHAT_BASELINE_WIDTH = 800;
+// Panel fitting and window expansion share this minimum (480px desktop minWidth
+// minus the 52px rail). Keeping it aligned with the native window floor ensures
+// opening a left or right panel from the minimum window expands by exactly that
+// panel's width without leaving gaps or over-expanding.
+export const CHAT_BASELINE_WIDTH = 428;
 export const SIDEBAR_WIDTH = 264;
+export const DESKTOP_SIDEBAR_RAIL_WIDTH = 52;
+export const DESKTOP_SIDEBAR_CONTENT_WIDTH = 246;
+export const DESKTOP_SIDEBAR_MIN_WIDTH = 220;
+export const DESKTOP_SIDEBAR_MAX_WIDTH = 480;
+export const DESKTOP_SIDEBAR_WIDTH = DESKTOP_SIDEBAR_RAIL_WIDTH + DESKTOP_SIDEBAR_CONTENT_WIDTH;
 export const WORKSPACE_QUARTER_MIN_WIDTH = 240;
 export const WORKSPACE_MIN_WIDTH = 320;
 // Keep the split view close to the reference proportions: a 260px file tree
@@ -12,6 +20,37 @@ export const WORKSPACE_MAX_WIDTH = 920;
 
 /** At and below this viewport width the chat is the only column; other panels become overlays. */
 export const CHAT_ONLY_BP = 960;
+
+/** The browser switches to the workbench rail when the drawer breakpoint no longer applies. */
+export function hasWorkbenchSidebar(viewportWidth: number, isDesktopWindow: boolean): boolean {
+	return isDesktopWindow || viewportWidth > CHAT_ONLY_BP;
+}
+
+/** The desktop Chat panel may only stay pinned when it fits beside the chat. */
+export const DESKTOP_SIDEBAR_EXPANDED_MIN_WIDTH = CHAT_BASELINE_WIDTH + DESKTOP_SIDEBAR_WIDTH;
+
+/** Whether the desktop window is wide enough to pin the sidebar beside chat without overlapping. */
+export function canPinDesktopSidebar(viewportWidth: number, sidebarWidth = DESKTOP_SIDEBAR_CONTENT_WIDTH): boolean {
+	return viewportWidth >= CHAT_BASELINE_WIDTH + getSidebarLayoutWidth(false, true, sidebarWidth);
+}
+
+export function getEffectiveSidebarWidth(width: number): number {
+	return Number.isFinite(width)
+		? Math.max(DESKTOP_SIDEBAR_MIN_WIDTH, Math.min(DESKTOP_SIDEBAR_MAX_WIDTH, Math.round(width)))
+		: DESKTOP_SIDEBAR_CONTENT_WIDTH;
+}
+
+/** Preview floats over the content; a pinned sidebar must leave room for chat and workspace. */
+export function getMaximumSidebarWidth(viewportWidth: number, workspaceWidth = 0, isPreview = false): number {
+	return getEffectiveSidebarWidth(viewportWidth - DESKTOP_SIDEBAR_RAIL_WIDTH - (isPreview ? 8 : CHAT_BASELINE_WIDTH + workspaceWidth));
+}
+
+export function getSidebarLayoutWidth(sidebarCollapsed: boolean, workbenchSidebar = false, sidebarWidth = DESKTOP_SIDEBAR_CONTENT_WIDTH): number {
+	if (workbenchSidebar) {
+		return DESKTOP_SIDEBAR_RAIL_WIDTH + (sidebarCollapsed ? 0 : getEffectiveSidebarWidth(sidebarWidth));
+	}
+	return sidebarCollapsed ? 0 : SIDEBAR_WIDTH;
+}
 
 export function getEffectiveWorkspaceWidth(width: number, mode: WorkspaceMode = "half"): number {
 	const minWidth = mode === "quarter" ? WORKSPACE_QUARTER_MIN_WIDTH : WORKSPACE_MIN_WIDTH;
@@ -26,9 +65,11 @@ export function getMaximumWorkspaceWidth(
 	viewportWidth: number,
 	sidebarCollapsed: boolean,
 	mode: WorkspaceMode,
+	workbenchSidebar = false,
+	sidebarWidth = DESKTOP_SIDEBAR_CONTENT_WIDTH,
 ): number {
 	const minWidth = mode === "quarter" ? WORKSPACE_QUARTER_MIN_WIDTH : WORKSPACE_MIN_WIDTH;
-	const availableWidth = viewportWidth - CHAT_BASELINE_WIDTH - (sidebarCollapsed ? 0 : SIDEBAR_WIDTH);
+	const availableWidth = viewportWidth - CHAT_BASELINE_WIDTH - getSidebarLayoutWidth(sidebarCollapsed, workbenchSidebar, sidebarWidth);
 	return Math.max(minWidth, Math.min(WORKSPACE_MAX_WIDTH, Math.round(availableWidth)));
 }
 
@@ -51,21 +92,30 @@ export function fitPanelLayout(
 	sidebarCollapsed: boolean,
 	workspaceMode: WorkspaceMode,
 	workspaceWidth: number,
+	workbenchSidebar = false,
+	sidebarWidth = DESKTOP_SIDEBAR_CONTENT_WIDTH,
 ): FittedPanelLayout | null {
 	if (workspaceMode === "collapsed" || workspaceMode === "full") {
 		return { sidebarCollapsed, workspaceMode, workspaceWidth };
 	}
 
 	let nextSidebarCollapsed = sidebarCollapsed;
+	// Merged workspace panels sit inside the chat shell (right: 3px), so their
+	// rendered width is workspaceWidth - 3px. Include the inset when fitting.
+	const desktopInset = workbenchSidebar ? 3 : 0;
 	let availableWorkspaceWidth = viewportWidth
 		- CHAT_BASELINE_WIDTH
-		- (nextSidebarCollapsed ? 0 : SIDEBAR_WIDTH);
+		- getSidebarLayoutWidth(nextSidebarCollapsed, workbenchSidebar, sidebarWidth)
+		+ desktopInset;
 
 	// If the requested workspace would squeeze the chat, hide the optional
 	// left column first. This is used by direct workspace-opening call sites.
 	if (availableWorkspaceWidth < WORKSPACE_QUARTER_MIN_WIDTH && !nextSidebarCollapsed) {
 		nextSidebarCollapsed = true;
-		availableWorkspaceWidth = viewportWidth - CHAT_BASELINE_WIDTH;
+		availableWorkspaceWidth = viewportWidth
+			- CHAT_BASELINE_WIDTH
+			- getSidebarLayoutWidth(true, workbenchSidebar, sidebarWidth)
+			+ desktopInset;
 	}
 
 	let nextWorkspaceMode = workspaceMode;
@@ -90,8 +140,8 @@ export function fitPanelLayout(
 }
 
 /** Whether a quarter-width workspace can open while keeping the sidebar visible. */
-export function canOpenWorkspaceBesideSidebar(viewportWidth: number, workspaceWidth: number): boolean {
-	const fitted = fitPanelLayout(viewportWidth, false, "quarter", workspaceWidth);
+export function canOpenWorkspaceBesideSidebar(viewportWidth: number, workspaceWidth: number, workbenchSidebar = false, sidebarWidth = DESKTOP_SIDEBAR_CONTENT_WIDTH): boolean {
+	const fitted = fitPanelLayout(viewportWidth, false, "quarter", workspaceWidth, workbenchSidebar, sidebarWidth);
 	return fitted?.sidebarCollapsed === false;
 }
 
@@ -100,8 +150,11 @@ export function canOpenWorkspaceBesideSidebar(viewportWidth: number, workspaceWi
  * At narrow widths there is no room for a side-by-side panel, so half/quarter
  * requests become the full-width overlay instead of being refused.
  */
-export function resolveWorkspaceModeForViewport(mode: WorkspaceMode, viewportWidth: number): WorkspaceMode {
-	if (viewportWidth > CHAT_ONLY_BP) return mode;
+export function resolveWorkspaceModeForViewport(mode: WorkspaceMode, viewportWidth: number, isDesktopWindow = false): WorkspaceMode {
+	// Native window shrinking can downgrade half to quarter before reaching
+	// the minimum width. Reapplying that mode must not invoke the browser's
+	// mobile overlay fallback and unexpectedly maximize the desktop preview.
+	if (isDesktopWindow || viewportWidth > CHAT_ONLY_BP) return mode;
 	if (mode === "half" || mode === "quarter") return "full";
 	return mode;
 }

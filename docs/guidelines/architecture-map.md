@@ -113,7 +113,7 @@ Inno Agent 是一个基于 `pi-durable` 构建的**个人学习型 Agent**：
 
 ### 4.6 定时任务、打卡与 IM 通道（`src/scheduler/`、`src/checkins/`、`src/channels/`）
 
-- **Scheduler & Check-ins**：`TenantCronScheduler` 通过带心跳的 `job_run_claims` 租约防止多 Worker 重复执行同一时间片；每次自动/手动运行均创建独立 Durable 会话；纯提醒任务以 `notifyOnly` 写入通知并推送通道；`src/checkins/` 从学习任务派生当日打卡视图（`GET /api/checkins/today`）。
+- **Scheduler & Check-ins**：`TenantCronScheduler` 通过带心跳的 `job_run_claims` 租约防止多 Worker 重复执行同一时间片；每次自动/手动运行均创建独立 Durable 会话；纯提醒任务以 `notifyOnly` 写入通知并推送通道；`src/checkins/` 从学习任务派生当日打卡视图与历史记录（`GET /api/checkins/today`、`GET /api/checkins/history`）。
 - **Channels**：支持飞书原生 SDK（`feishu/`）、微信 iLink（`wechat/ilink-client.ts`）及 QQ/微信 Sidecar 桥接模式（`bridge/`）。`TenantChannelManager` 按租户懒加载通道与账本（落 `tenant_state`）；bridge 回调通过 PostgreSQL 归属声明反查租户，不信任请求体中的身份字段。
 
 ### 4.7 HTTP 服务与核心接口（`src/server.ts`、`src/server/`）
@@ -130,10 +130,10 @@ Inno Agent 是一个基于 `pi-durable` 构建的**个人学习型 Agent**：
 | `/api/btw/ask`、`/api/btw/bring-back` | 「顺便问问」无状态侧问与结果回写 |
 | `/api/wiki/*` | L2 Wiki 读写、图谱与统计 |
 | `/api/learner/profile/*` | L1 学习者画像、目标、知识状态与误区 CRUD |
-| `/api/workspaces[/:id]`、`/api/workspace/*` | 工作区管理、文件读写、上传/下载（支持 S3 presigned 直传） |
+| `/api/workspaces[/:id]`、`/api/workspace/*` | 工作区管理、文件读写、活动聚合（`/api/workspace/activity`）、上传/下载（支持 S3 presigned 直传） |
 | `/api/skills[/:name/*]` | 技能列表、启停、租户上传/编辑/删除 |
 | `/api/presets[/:id/open]` | 预设列表与一键打开 |
-| `/api/jobs[/:id/*]`、`/api/checkins/today` | 定时任务 CRUD、手动流式/非流式执行与今日打卡 |
+| `/api/jobs[/:id/*]`、`/api/checkins/*` | 定时任务 CRUD、手动流式/非流式执行、今日打卡与历史记录 |
 | `/api/settings[/*]` | 合并配置查看（凭据脱敏）、默认模型/记忆/主题/通道开关设置 |
 | `/health`、`/metrics` | 健康检查与 loopback-only Prometheus 指标 |
 
@@ -146,7 +146,7 @@ Inno Agent 是一个基于 `pi-durable` 构建的**个人学习型 Agent**：
 - **入口与分层**：`web/src/main.tsx` → `web/src/react/App.tsx`。严格遵循 `React 组件 → web/src/stores/（EventEmitter）→ web/src/api/ → web/src/api/client.ts`。
 - **组件与样式**：新组件全部使用 React 19 + Tailwind CSS 4（`web/src/react/`），禁止新增 Lit 组件；四套主题（`light` / `warm` / `ocean` / `innospark`）定义在 `web/src/themes.css`。
 - **国际化**：`web/src/i18n/` + `react-i18next`，支持 `zh-CN`（默认）和 `en`，持久化键 `inno.locale`。
-- **Vite 定制**：`web/vite.config.ts` 包含 `stubLmStudioPlugin`、`link-katex-fonts`、`inno-dev-upload-api` 及 `manualChunks` 分包；开发代理固定指向 `http://127.0.0.1:3000`。
+- **Vite 定制**：`web/vite.config.ts`（及共享插件 `web/vite-shared-plugins.ts`）包含 `stubLmStudioPlugin`、`link-katex-fonts`、`inno-dev-upload-api` 及 `manualChunks` 分包；开发代理固定指向 `http://127.0.0.1:3000`。
 
 ---
 

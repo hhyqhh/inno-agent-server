@@ -8,7 +8,7 @@
 
 1. **存量冻结**：下表标记为 `冻结中` 的模块只允许修复缺陷，**禁止继续扩展新功能或新增同类自研轮子**；新功能直接使用对应的目标开源组件。
 2. **严分「顺手渐进」与「独立专项」**：
-   - **顺手渐进（低耦合）**：在业务 PR 中恰好触及该组件/工具时，可顺手替换为目标开源组件。
+   - **顺手渐进（低耦合）**：仅当替换是当前任务的必要组成部分、且不扩大 PR 范围时，可在业务 PR 中同步替换为目标开源组件；否则单独提交迁移 PR。
    - **独立专项（高耦合）**：涉及全局架构（HTTP 路由框架、全局状态管理、数据库迁移器等），**严禁在普通业务 PR 中顺手重构**，必须单独开专项 PR，确保 `npm run build`、`npm test`、`npm run test:integration` 全绿。
 3. **同一 PR 闭环更新**：每完成一项（或一个业务域）的替换，必须在同一个 PR 中：
    - 删除已无引用的旧轮子代码；
@@ -22,10 +22,10 @@
 | 存量模块 / 路径 | 当前自研内容 | 目标开源组件 | 替换方式 | 优先级 | 状态 | 完成判据（清理项） |
 |---|---|---|---|---|---|---|
 | `web/src/react/ui/*`、`PermissionDialog.tsx`、`QuestionDialog.tsx` | 手写 `ContextMenu`、`PopoverSurface`、`Switch`、`Spinner`、弹窗 | `shadcn/ui` + Radix 原语 + `sonner` + `cmdk` + `cva` + `tailwind-merge` | 顺手渐进 | P0 | `冻结中` | 对接 `themes.css` 变量；旧原语无引用后删除 |
-| `web/src/app.css`（5500+ 行） | 大量组件级传统手写 CSS | Tailwind CSS v4 + `themes.css` CSS 变量 | 顺手渐进 | P1 | `冻结中` | 改动页面/组件时顺手迁至 Tailwind，逐步瘦身 `app.css` |
+| `web/src/app.css` | 大量组件级传统手写 CSS | Tailwind CSS v4 + `themes.css` CSS 变量 | 顺手渐进 | P1 | `冻结中` | 改动页面/组件时顺手迁至 Tailwind，逐步瘦身 `app.css` |
 | `web/src/utils/frontmatter.ts` | 手写 YAML frontmatter 解析 | 流行成熟解析库（如 `yaml` / `gray-matter` 等，前端轻量可用方案） | 顺手渐进 | P1 | `冻结中` | 替换并保持现有单测通过后删除旧实现 |
 | `web/src/api/` 原生 SSE 解析 | 手写 `fetch` 流式 SSE 解析与重连 | 待团队决策（维持现有稳定实现 或 迁至 `@microsoft/fetch-event-source`） | 独立专项 | P2 | `待决策` | 决策后单开 PR 统一替换并验证断线重放 |
-| `web/src/stores/event-emitter.ts` + 12 个 Store | 自研 `EventEmitter` 状态层 | 待团队决策（维持现有 Store 或 按域迁至 `TanStack Query` + `Zustand`） | 独立专项 | P2 | `待决策` | 若启动迁移，须按业务域逐个下线旧 Store，避免长期双轨 |
+| `web/src/stores/event-emitter.ts` + 现有领域 Store | 自研 `EventEmitter` 状态层 | 维持现有 Store；替代方案须另行决策 | 独立专项 | P2 | `待决策` | 若未来启动迁移，须先专项修订前端 `AGENTS.md` 的状态管理选型，再按业务域逐个下线旧 Store，避免长期双轨 |
 
 ---
 

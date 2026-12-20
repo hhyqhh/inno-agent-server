@@ -13,7 +13,7 @@ import {
 	WrapText,
 } from "lucide-react";
 import { code as codeHighlighter, type HighlightResult } from "@streamdown/code";
-import { Fragment, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { CodeBlockContainer, StreamdownContext, type CustomRendererProps } from "streamdown";
 import { useStoreSnapshot } from "../hooks.js";
@@ -87,6 +87,8 @@ function rootStyle(result: HighlightResult): CSSProperties {
 	return style;
 }
 
+const PLAIN_TEXT_CODE_LANGUAGES = new Set(["", "text", "txt", "plain", "plaintext"]);
+
 /**
  * Streamdown's CodeBlock lazy-loads its highlighted body. On a cold start that
  * means React first mounts one body through Suspense, then replaces it with a
@@ -94,7 +96,7 @@ function rootStyle(result: HighlightResult): CSSProperties {
  * update only its token children so that the first highlight cannot cause a
  * one-frame code-block resize.
  */
-function StableCodeBlockBody({ code, language, onOverflowChange }: { code: string; language: string; onOverflowChange?: (overflowing: boolean) => void }) {
+function StableCodeBlockBody({ code, language, isIncomplete = false, onOverflowChange }: { code: string; language: string; isIncomplete?: boolean; onOverflowChange?: (overflowing: boolean) => void }) {
 	const streamdownContext = useContext(StreamdownContext);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const stickToBottomRef = useRef(true);
@@ -104,8 +106,13 @@ function StableCodeBlockBody({ code, language, onOverflowChange }: { code: strin
 	const themeKey = streamdownContext.shikiTheme.map((theme) => typeof theme === "string" ? theme : theme.name ?? "").join("\u0000");
 	const requestKey = `${language}\u0000${themeKey}\u0000${normalizedCode}`;
 	const [highlighted, setHighlighted] = useState<{ key: string; result: HighlightResult } | null>(null);
+	const skipHighlight = isIncomplete || PLAIN_TEXT_CODE_LANGUAGES.has(language.trim().toLowerCase());
 
-	useLayoutEffect(() => {
+	// Skip Shiki tokenization while a fenced block is still streaming (ZCode
+	// pattern): re-highlighting the whole block every 40ms in useLayoutEffect
+	// caused frame drops. Highlight asynchronously once the fence closes.
+	useEffect(() => {
+		if (skipHighlight) return;
 		let active = true;
 		const options = {
 			code: normalizedCode,
@@ -120,27 +127,50 @@ function StableCodeBlockBody({ code, language, onOverflowChange }: { code: strin
 		return () => {
 			active = false;
 		};
-	}, [language, normalizedCode, requestKey, streamdownContext.shikiTheme]);
+	}, [language, normalizedCode, requestKey, skipHighlight, streamdownContext.shikiTheme]);
 
-	const result = highlighted?.key === requestKey ? highlighted.result : rawResult;
+	const result = !skipHighlight && highlighted?.key === requestKey ? highlighted.result : rawResult;
 	const codeClassName = streamdownContext.lineNumbers ? "[counter-increment:line_0] [counter-reset:line]" : undefined;
 	const lineClassName = streamdownContext.lineNumbers
 		? "block before:content-[counter(line)] before:inline-block before:[counter-increment:line] before:w-6 before:mr-4 before:text-[13px] before:text-right before:text-muted-foreground/50 before:font-mono before:select-none"
 		: "block";
-	const checkOverflow = () => {
+
+	// Mount ResizeObserver once per maxHeight/callback and coalesce overflow
+	// checks to rAF instead of tearing down and synchronously reading
+	// scrollHeight inside useLayoutEffect on every 40ms streaming chunk.
+	useEffect(() => {
 		const body = bodyRef.current;
 		if (!body || !maxHeight || !onOverflowChange) return;
-		onOverflowChange(body.scrollHeight > body.clientHeight + 1);
-	};
-
-	useLayoutEffect(() => {
-		checkOverflow();
-		const body = bodyRef.current;
-		if (!body || !maxHeight || !onOverflowChange || typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(checkOverflow);
+		let frame: number | null = null;
+		let lastOverflowing: boolean | null = null;
+		const measure = () => {
+			frame = null;
+			const next = body.scrollHeight > body.clientHeight + 1;
+			if (next !== lastOverflowing) {
+				lastOverflowing = next;
+				onOverflowChange(next);
+			}
+		};
+		const schedule = () => {
+			if (frame !== null) return;
+			if (typeof requestAnimationFrame === "function") frame = requestAnimationFrame(measure);
+			else measure();
+		};
+		schedule();
+		if (typeof ResizeObserver === "undefined") {
+			return () => {
+				if (frame !== null) cancelAnimationFrame(frame);
+			};
+		}
+		const observer = new ResizeObserver(schedule);
 		observer.observe(body);
-		return () => observer.disconnect();
-	}, [maxHeight, normalizedCode, onOverflowChange, result]);
+		const pre = body.firstElementChild;
+		if (pre) observer.observe(pre);
+		return () => {
+			observer.disconnect();
+			if (frame !== null) cancelAnimationFrame(frame);
+		};
+	}, [maxHeight, onOverflowChange]);
 
 	useEffect(() => {
 		const body = bodyRef.current;
@@ -268,19 +298,22 @@ function CodeToolbar({
 						{editing ? <Save size={14} /> : <Pencil size={14} />}
 					</ToolbarIconButton>
 				) : null}
-				{hasMoreActions ? <div className="inno-markdown-toolbar-menu-anchor">
-					<ToolbarIconButton
+				{hasMoreActions ? <ToolbarMenu
+					trigger={<ToolbarIconButton
 						label={t("markdown.moreTools", "更多")}
 						showLabel
 						menu
 						expanded={moreOpen}
 						aria-controls={moreId}
-						onClick={onToggleMore}
 					>
 						<MoreHorizontal size={14} />
-					</ToolbarIconButton>
-					<ToolbarMenu id={moreId} open={moreOpen} onClose={onCloseMore} label={t("markdown.moreTools", "更多")}>
-						{expandable ? (
+					</ToolbarIconButton>}
+					id={moreId}
+					open={moreOpen}
+					onOpenChange={(open) => open ? onToggleMore() : onCloseMore()}
+					label={t("markdown.moreTools", "更多")}
+				>
+						{expandable && !isFullscreen ? (
 							<ToolbarMenuItem label={expanded ? t("markdown.collapseCode", "折叠代码") : t("markdown.expandCode", "展开代码")} onClick={onExpand}>
 								{expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
 							</ToolbarMenuItem>
@@ -291,8 +324,7 @@ function CodeToolbar({
 						{hasEditedSource ? <ToolbarMenuItem label={t("markdown.restoreOriginal", "恢复模型原文")} onClick={onRestore}><RotateCcw size={14} /></ToolbarMenuItem> : null}
 						{canDownload ? <ToolbarMenuItem label={t("markdown.downloadCode", "下载代码")} onClick={onDownload}><Download size={14} /></ToolbarMenuItem> : null}
 						{canFullscreen ? <ToolbarMenuItem label={t("markdown.fullscreen", "全屏查看")} onClick={onFullscreen}><Maximize2 size={14} /></ToolbarMenuItem> : null}
-					</ToolbarMenu>
-				</div> : null}
+				</ToolbarMenu> : null}
 			</MarkdownToolbarGroup>
 		</MarkdownToolbar>
 	);
@@ -358,7 +390,9 @@ export function EnhancedCodeRenderer({ code, language, isIncomplete }: CustomRen
 
 	const renderToolbar = (toolbarMoreId: string, isFullscreen = false) => toolbarEnabled ? (
 		<CodeToolbar
-			moreOpen={moreOpen}
+			// Only the active viewer owns the menu: both inline and fullscreen
+			// toolbars stay mounted, otherwise two portaled menus open together.
+			moreOpen={moreOpen && isFullscreen === fullscreen}
 			moreId={toolbarMoreId}
 			editing={editing}
 			isIncomplete={isIncomplete}
@@ -390,16 +424,17 @@ export function EnhancedCodeRenderer({ code, language, isIncomplete }: CustomRen
 		codeBlockMaxHeight: expanded ? Infinity : streamdownContext.codeBlockMaxHeight,
 	}), [expanded, streamdownContext]);
 
-	const renderedCode = (forceExpanded = false, withToolbar = true) => (
-		<StreamdownContext.Provider value={forceExpanded ? { ...resolvedContext, codeBlockMaxHeight: Infinity } : resolvedContext}>
-			<div data-inno-code-block="" data-inno-content-block="code" data-wrap={wrapped ? "true" : "false"} className={wrapped ? "inno-code-wrap" : ""}>
+	const renderedCode = (isFullscreen = false) => (
+		<StreamdownContext.Provider value={isFullscreen ? { ...resolvedContext, codeBlockMaxHeight: Infinity } : resolvedContext}>
+			<div data-inno-code-block="" data-inno-content-block="code" data-wrap={wrapped ? "true" : "false"} className={`${wrapped ? "inno-code-wrap" : ""}${isFullscreen ? " inno-code-fullscreen" : ""}`}>
 				<CodeBlockContainer dir="ltr" language={language || "text"} isIncomplete={isIncomplete}>
-					<div data-streamdown="code-block-header" data-language={language || "text"} className="inno-markdown-content-header">
+					{/* The fullscreen dialog already owns the language and tools header. */}
+					{!isFullscreen ? <div data-streamdown="code-block-header" data-language={language || "text"} className="inno-markdown-content-header">
 						<span className="inno-markdown-content-title">{language || "text"}</span>
 						{isIncomplete ? <span className="inno-markdown-content-status"><span className="inno-markdown-content-status-dot" />{t("markdown.generating", "生成中")}</span> : null}
-						{withToolbar ? renderToolbar(forceExpanded ? fullscreenMoreId : moreId, forceExpanded) : null}
-					</div>
-					<StableCodeBlockBody code={source} language={language || "text"} onOverflowChange={forceExpanded ? undefined : setCodeOverflowing} />
+						{renderToolbar(moreId)}
+					</div> : null}
+					<StableCodeBlockBody code={source} language={language || "text"} isIncomplete={isIncomplete} onOverflowChange={isFullscreen ? undefined : setCodeOverflowing} />
 				</CodeBlockContainer>
 			</div>
 		</StreamdownContext.Provider>
@@ -425,7 +460,7 @@ export function EnhancedCodeRenderer({ code, language, isIncomplete }: CustomRen
 				onClose={() => setFullscreen(false)}
 				actions={toolbarEnabled ? renderToolbar(fullscreenMoreId, true) : null}
 			>
-				{renderedCode(true, false)}
+				{renderedCode(true)}
 			</MarkdownFullscreenDialog>
 		</Fragment>
 	);

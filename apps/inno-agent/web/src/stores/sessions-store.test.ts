@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 	chatLoadHistory: vi.fn(),
 	chatSetLoadingHistory: vi.fn(),
 	chatShowError: vi.fn(),
+	chatRestorePendingQuestion: vi.fn(),
 }));
 
 vi.mock("../api/sessions.js", () => ({
@@ -29,15 +30,18 @@ vi.mock("../api/sessions.js", () => ({
 vi.mock("../api/chat.js", () => ({ getChatStatus: mocks.getChatStatus, abortChat: mocks.abortChat }));
 vi.mock("../api/workspaces.js", () => ({ getSessionWorkspace: vi.fn().mockResolvedValue({ workspaceId: "workspace-1" }) }));
 vi.mock("./chat-store.js", () => ({
-	chatStore: {
+		chatStore: {
 		messages: [],
 		isLoadingHistory: false,
 		isSending: false,
+		pendingQuestion: null as { questionId: string; params: unknown; sessionId: string; turnId?: string } | null,
+		acknowledgeSessionCompletion: vi.fn(),
 		detach: mocks.chatDetach,
 		clear: mocks.chatClear,
 		loadHistory: mocks.chatLoadHistory,
 		setLoadingHistory: mocks.chatSetLoadingHistory,
 		showError: mocks.chatShowError,
+		restorePendingQuestion: mocks.chatRestorePendingQuestion,
 		resumeStream: vi.fn(),
 	},
 }));
@@ -49,6 +53,7 @@ vi.mock("../utils/mermaid-runtime.js", () => ({
 }));
 
 import { SessionsStoreImpl } from "./sessions-store.js";
+import { chatStore } from "./chat-store.js";
 import { ApiError } from "../api/client.js";
 
 function session(id: string) {
@@ -119,7 +124,44 @@ describe("SessionsStore navigation", () => {
 		mocks.getSession.mockResolvedValue(session("active.jsonl"));
 		const store = new SessionsStoreImpl();
 		await store.openSession("active.jsonl", { historyMode: "none" });
-		expect(store.contextUsageRevision).toBe(1);
+		await vi.waitFor(() => expect(store.contextUsageRevision).toBe(1));
+	});
+
+	it("finishes history loading before Agent activation and ignores stale activation", async () => {
+		let finishActivation!: () => void;
+		mocks.activateSession.mockImplementationOnce(() => new Promise<void>((resolve) => { finishActivation = resolve; }));
+		mocks.getSession.mockImplementation(async (id) => session(id));
+		const store = new SessionsStoreImpl();
+		await store.openSession("slow.jsonl", { historyMode: "none" });
+		expect(mocks.chatLoadHistory).toHaveBeenCalledWith([], "slow.jsonl");
+		expect(mocks.chatSetLoadingHistory).toHaveBeenLastCalledWith(false);
+		expect(store.contextUsageRevision).toBe(0);
+		const activationSignal = mocks.activateSession.mock.calls[0][1] as AbortSignal;
+		expect(activationSignal.aborted).toBe(false);
+		await store.openSession("next.jsonl", { historyMode: "none" });
+		expect(activationSignal.aborted).toBe(true);
+		const revision = store.contextUsageRevision;
+		finishActivation();
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(store.currentSessionId).toBe("next.jsonl");
+		expect(store.contextUsageRevision).toBe(revision);
+	});
+
+	it("shows a first message immediately without duplicating the pending session", () => {
+		const store = new SessionsStoreImpl();
+		store.showPendingSession("pending.jsonl", "  First prompt  ");
+		store.showPendingSession("pending.jsonl", "Latest preview");
+		expect(store.sessions).toHaveLength(1);
+		expect(store.sessions[0]).toMatchObject({ id: "pending.jsonl", name: "First prompt", preview: "Latest preview", messageCount: 1, channels: ["web"], origin: "web" });
+	});
+
+	it("keeps a recorded session title and channel when moving its latest preview to the top", () => {
+		const store = new SessionsStoreImpl();
+		store.sessions = [{ ...session("old.jsonl"), name: "Manual title", hasTopic: true, channels: ["feishu"], origin: "feishu", messageCount: 4 }, session("other.jsonl")];
+		store.showPendingSession("old.jsonl", "New message");
+		expect(store.sessions.map((item) => item.id)).toEqual(["old.jsonl", "other.jsonl"]);
+		expect(store.sessions[0]).toMatchObject({ name: "Manual title", preview: "New message", messageCount: 4, channels: ["feishu"], origin: "feishu" });
 	});
 
 	it("keeps refreshing while a preview topic waits for its upgrade", async () => {
@@ -186,6 +228,26 @@ describe("SessionsStore navigation", () => {
 		resolveRuntime();
 		await opening;
 		expect(mocks.chatLoadHistory).toHaveBeenLastCalledWith(messages, "mermaid.jsonl");
+	});
+
+	it("restores a background stream without publishing its cached draft first", async () => {
+		const store = new SessionsStoreImpl();
+		const messages = [{ role: "user" as const, content: "Streaming prompt", timestamp: 1 }];
+		mocks.getSession.mockImplementation(async (id: string) => ({
+			...session(id), messages: id === "live.jsonl" ? messages : [],
+		}));
+		await store.openSession("live.jsonl", { historyMode: "none" });
+		chatStore.isSending = true;
+		chatStore.messages = messages;
+		await store.openSession("other.jsonl", { historyMode: "none" });
+		chatStore.isSending = false;
+
+		mocks.getChatStatus.mockResolvedValue({ found: true, stream: { status: "running" } });
+		mocks.chatLoadHistory.mockClear();
+		await store.openSession("live.jsonl", { historyMode: "none" });
+
+		expect(mocks.chatLoadHistory.mock.calls).toEqual([[[], "live.jsonl"]]);
+		expect(chatStore.resumeStream).toHaveBeenCalledWith("live.jsonl", { status: "running" }, messages);
 	});
 
 	it("publishes cached Mermaid history after the runtime preload instead of clearing the view", async () => {
@@ -256,5 +318,47 @@ describe("SessionsStore navigation", () => {
 		expect(mocks.abortChat).toHaveBeenCalledWith("old.jsonl", "t-1");
 		expect(store.currentSessionId).toBe("new.jsonl");
 		expect(store.busyBlocker).toBeNull();
+	});
+
+	it("does not resurrect a stale cached question card when returning to an aborted session", async () => {
+		const { chatStore } = await import("./chat-store.js");
+		(chatStore as { pendingQuestion: unknown }).pendingQuestion = {
+			questionId: "q-1",
+			params: { questions: [] },
+			sessionId: "a.jsonl",
+			turnId: "t-1",
+		};
+		mocks.getSession.mockResolvedValue({ ...session("b.jsonl"), pendingQuestion: null });
+		const store = new SessionsStoreImpl();
+		store.currentSessionId = "a.jsonl";
+
+		// Switch away from A (caches q-1 locally).
+		await store.openSession("b.jsonl", { historyMode: "none" });
+		(chatStore as { pendingQuestion: unknown }).pendingQuestion = null;
+
+		// Return to A after the backend already aborted its parked turn (no live
+		// stream and no server-persisted pendingQuestion).
+		mocks.getSession.mockResolvedValue({ ...session("a.jsonl"), pendingQuestion: null });
+		mocks.getChatStatus.mockResolvedValue({ found: false });
+		await store.openSession("a.jsonl", { historyMode: "none" });
+		expect(mocks.chatRestorePendingQuestion).not.toHaveBeenCalled();
+	});
+
+	it("ignores stale createSessionWith completion after user navigates elsewhere", async () => {
+		let resolveCreate!: (value: { id: string; active: boolean; workspaceId: string }) => void;
+		mocks.createSession.mockImplementationOnce(
+			() => new Promise((resolve) => { resolveCreate = resolve; }),
+		);
+		mocks.getSession.mockResolvedValue(session("existing.jsonl"));
+		const store = new SessionsStoreImpl();
+		const pendingCreate = store.createSessionWith({ workspaceId: "workspace-1" });
+		await Promise.resolve();
+
+		await store.openSession("existing.jsonl", { historyMode: "none" });
+		resolveCreate({ id: "new.jsonl", active: false, workspaceId: "workspace-1" });
+		const createdId = await pendingCreate;
+
+		expect(createdId).toBeNull();
+		expect(store.currentSessionId).toBe("existing.jsonl");
 	});
 });
