@@ -5,6 +5,7 @@ import { SidebarUserMenu } from "./SidebarChrome.js";
 import { appStore } from "../../stores/app-store.js";
 import { themeStore } from "../../stores/theme-store.js";
 import { setLocale } from "../../i18n/index.js";
+import { signOut } from "../../api/auth.js";
 import packageJson from "../../../package.json";
 
 vi.mock("react-i18next", () => ({
@@ -14,6 +15,7 @@ vi.mock("react-i18next", () => ({
 	}),
 }));
 vi.mock("../../i18n/index.js", () => ({ setLocale: vi.fn() }));
+vi.mock("../../api/auth.js", () => ({ signOut: vi.fn() }));
 
 afterEach(() => {
 	cleanup();
@@ -49,6 +51,13 @@ describe("SidebarUserMenu", () => {
 		openRootMenu(true);
 		fireEvent.click(screen.getByRole("menuitem", { name: "nav.about" }));
 		expect(openSettings).toHaveBeenCalledWith("about");
+	});
+
+	it("signs out from the account menu", () => {
+		vi.mocked(signOut).mockReturnValue(new Promise<void>(() => undefined));
+		openRootMenu();
+		fireEvent.click(screen.getByRole("menuitem", { name: "auth.signOut" }));
+		expect(signOut).toHaveBeenCalledTimes(1);
 	});
 
 	it("keeps language and theme in preference submenus", async () => {

@@ -199,3 +199,19 @@ describe("fullscreen preview toolbar layout", () => {
 		expect(closed).toContain("transition-delay: var(--inno-dur-modal)");
 	});
 });
+
+describe("sidebar rail labels", () => {
+	it("shows only one stacked long-press icon at a time", async () => {
+		const css = await readAppCss();
+		const shared = css.match(/\.inno-ui-segmented-control__label--default,\s*\.inno-ui-segmented-control__label--hint\s*\{([^}]*)\}/)?.[1] ?? "";
+		const hiddenHint = css.match(/\.inno-ui-segmented-control__label--default\s*\{[^}]*\}\s*\.inno-ui-segmented-control__label--hint\s*\{([^}]*)\}/)?.[1] ?? "";
+		const hiddenDefault = css.match(/\.inno-ui-segmented-control__label-stack\[data-show-hint="true"\] \.inno-ui-segmented-control__label--default\s*\{([^}]*)\}/)?.[1] ?? "";
+		const visibleHint = css.match(/\.inno-ui-segmented-control__label-stack\[data-show-hint="true"\] \.inno-ui-segmented-control__label--hint\s*\{([^}]*)\}/)?.[1] ?? "";
+
+		expect(shared).toContain("position: absolute");
+		expect(shared).toContain("inset: 0");
+		expect(hiddenHint).toContain("opacity: 0");
+		expect(hiddenDefault).toContain("opacity: 0");
+		expect(visibleHint).toContain("opacity: 1");
+	});
+});
