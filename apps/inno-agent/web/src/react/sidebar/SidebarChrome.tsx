@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Globe, Info, Monitor, Moon, Palette, Settings as SettingsIcon, Sun } from "lucide-react";
+import { Globe, Info, LogOut, Monitor, Moon, Palette, Settings as SettingsIcon, Sun } from "lucide-react";
+import { signOut } from "../../api/auth.js";
 import { setLocale } from "../../i18n/index.js";
 import { appStore } from "../../stores/app-store.js";
 import { themeStore } from "../../stores/theme-store.js";
@@ -256,6 +257,13 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 					label={t("nav.about")}
 					className="inno-sidebar-user-menu-option"
 					onSelect={() => appStore.openSettings("about")}
+				/>
+				<DropdownMenuSeparator />
+				<DropdownMenuActionItem
+					icon={<LogOut size={15} />}
+					label={t("auth.signOut")}
+					className="inno-sidebar-user-menu-option"
+					onSelect={() => void signOut().then(() => window.location.reload())}
 				/>
 			</DropdownMenuContent>
 		</DropdownMenu>

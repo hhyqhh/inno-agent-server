@@ -834,6 +834,46 @@
 	transition: opacity var(--inno-dur-modal) var(--inno-ease-in-out), transform var(--inno-dur-modal) var(--inno-ease-in-out), color var(--inno-dur-ui) var(--inno-ease-out), background-color 180ms ease;
 }
 
+.inno-ui-segmented-control__label-stack {
+	position: relative;
+	display: inline-flex;
+	width: 18px;
+	height: 18px;
+	flex: 0 0 18px;
+	align-items: center;
+	justify-content: center;
+}
+
+.inno-ui-segmented-control__label--default,
+.inno-ui-segmented-control__label--hint {
+	position: absolute;
+	inset: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	transition: opacity var(--inno-dur-ui) var(--inno-ease-out), transform var(--inno-dur-ui) var(--inno-ease-out);
+}
+
+.inno-ui-segmented-control__label--default {
+	opacity: 1;
+	transform: translateY(0);
+}
+
+.inno-ui-segmented-control__label--hint {
+	opacity: 0;
+	transform: translateY(4px);
+}
+
+.inno-ui-segmented-control__label-stack[data-show-hint="true"] .inno-ui-segmented-control__label--default {
+	opacity: 0;
+	transform: translateY(-4px);
+}
+
+.inno-ui-segmented-control__label-stack[data-show-hint="true"] .inno-ui-segmented-control__label--hint {
+	opacity: 1;
+	transform: translateY(0);
+}
+
 .inno-ui-segmented-control--rail .inno-ui-segmented-control__option[aria-hidden="true"] {
 	opacity: 0;
 	transform: translateY(-4px);
