@@ -2,7 +2,7 @@ import { normalizeConfig, type InnoConfig } from "../config.js";
 import { getCurrentTenant, getCurrentTenantStore } from "./current.js";
 import type { TenantStore } from "./store.js";
 
-const TENANT_CONFIG_OPTIONS = { allowEmptyProviders: true } as const;
+const TENANT_CONFIG_OPTIONS = { allowEmptyProviders: true, allowExternalDefaultModel: true } as const;
 
 /**
  * Authenticated accounts start without provider or integration credentials.
@@ -21,10 +21,11 @@ const TENANT_CHANNEL_NAMES = ["feishu", "qq", "wechat", "wecom"] as const;
 
 /**
  * Effective config = server-managed fields from the deployment config plus
- * user selections from the tenant config. Providers, search keys, channel
- * endpoints/mode and the bridge token are operator-owned; the tenant record
- * only carries default model, channel enable/whitelist toggles, personal
- * QR-bound credentials (feishu app), memory/smart-input/ui and scheduler.
+ * user selections and tenant-owned providers from the tenant config. Platform
+ * providers win on an ID collision; search keys, channel endpoints/mode and
+ * the bridge token remain operator-owned. The tenant record also carries
+ * default model, channel enable/whitelist toggles, personal QR-bound
+ * credentials (feishu app), memory/smart-input/ui and scheduler.
  */
 export function mergeTenantConfig(localConfig: InnoConfig, tenantConfig: InnoConfig): InnoConfig {
 	const channels: NonNullable<InnoConfig["channels"]> = {};
@@ -45,7 +46,9 @@ export function mergeTenantConfig(localConfig: InnoConfig, tenantConfig: InnoCon
 		...localConfig,
 		defaultProvider: tenantConfig.defaultProvider || localConfig.defaultProvider,
 		defaultModel: tenantConfig.defaultModel || localConfig.defaultModel,
-		providers: localConfig.providers,
+		// Tenant-owned providers extend the catalog, but can never shadow a
+		// platform provider with the same ID.
+		providers: { ...tenantConfig.providers, ...localConfig.providers },
 		feishu: tenantConfig.feishu ?? localConfig.feishu,
 		channels,
 		memory: tenantConfig.memory ?? localConfig.memory,

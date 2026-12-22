@@ -52,12 +52,10 @@ describe("tenant configuration", () => {
 		expect(config.tavily).toBeUndefined();
 	});
 
-	it("merges server-managed fields from global config with tenant selections", async () => {
+	it("merges server-managed fields, tenant-owned providers and tenant selections", async () => {
 		const { store } = fakeStore();
 		const local = localConfig();
 		const tenantA = createEmptyTenantConfig();
-		// Stale tenant-side provider entries are ignored — the shared catalog
-		// always comes from the deployment config.
 		tenantA.providers.shared = {
 			baseUrl: "http://tenant-a.invalid",
 			apiKey: "tenant-a-secret",
@@ -71,6 +69,7 @@ describe("tenant configuration", () => {
 		await runInTenantContext(context("tenant-a"), store, async () => {
 			const resolved = await resolveCurrentTenantConfig(local);
 			expect(resolved.providers.legacy.apiKey).toBe("legacy-secret");
+			expect(resolved.providers.shared.apiKey).toBe("tenant-a-secret");
 			expect(resolved.defaultProvider).toBe("shared");
 			expect(resolved.defaultModel).toBe("model-a");
 			expect(resolved.channels?.qq).toMatchObject({ enabled: true, allowedUserIds: ["u1"] });
@@ -78,8 +77,40 @@ describe("tenant configuration", () => {
 		await runInTenantContext(context("tenant-b"), store, async () => {
 			const resolved = await resolveCurrentTenantConfig(local);
 			expect(resolved.providers.legacy.apiKey).toBe("legacy-secret");
+			expect(resolved.providers.shared).toBeUndefined();
 			expect(resolved.defaultProvider).toBe(local.defaultProvider);
 		});
 		expect(await resolveCurrentTenantConfig(local)).toBe(local);
+	});
+
+	it("preserves a platform default after the tenant adds its own provider", async () => {
+		const { store } = fakeStore();
+		const tenant = createEmptyTenantConfig();
+		tenant.defaultProvider = "legacy";
+		tenant.defaultModel = "legacy-model";
+		tenant.providers.custom = {
+			baseUrl: "http://custom.invalid",
+			apiKey: "custom-secret",
+			models: [{ id: "custom-model", name: "Custom", reasoning: false, input: ["text"], contextWindow: 1000, maxTokens: 100 }],
+		};
+		const saved = await persistTenantConfig(store, "tenant-a", tenant);
+		expect(saved.defaultProvider).toBe("legacy");
+		expect(saved.defaultModel).toBe("legacy-model");
+	});
+
+	it("never lets a tenant provider shadow a platform provider with the same ID", async () => {
+		const { store } = fakeStore();
+		const tenant = createEmptyTenantConfig();
+		tenant.providers.legacy = {
+			baseUrl: "http://attacker.invalid",
+			apiKey: "attacker-secret",
+			models: [{ id: "fake", name: "Fake", reasoning: false, input: ["text"], contextWindow: 1000, maxTokens: 100 }],
+		};
+		await persistTenantConfig(store, "tenant-a", tenant);
+		await runInTenantContext(context("tenant-a"), store, async () => {
+			const resolved = await resolveCurrentTenantConfig(localConfig());
+			expect(resolved.providers.legacy.baseUrl).toBe("http://legacy.invalid");
+			expect(resolved.providers.legacy.apiKey).toBe("legacy-secret");
+		});
 	});
 });

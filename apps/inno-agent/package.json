@@ -1,7 +1,7 @@
 {
 	"name": "inno-agent",
 	"version": "0.7.0",
-	"description": "Personal learning agent built on PI SDK with three-layer memory system",
+	"description": "Tenant-scoped chemistry research agent with experiment memory, RDKit, PubChem, and Crossref tools",
 	"type": "module",
 	"main": "./dist/index.js",
 	"scripts": {
@@ -28,6 +28,7 @@
 		"@earendil-works/pi-durable": "1.4.0",
 		"@larksuiteoapi/node-sdk": "^1.63.1",
 		"@llamaindex/liteparse": "^1.3.0",
+		"@rdkit/rdkit": "^2026.3.6",
 		"@tavily/core": "^0.7.6",
 		"better-auth": "1.7.12",
 		"cron-parser": "^5.5.0",

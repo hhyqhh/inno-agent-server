@@ -8,7 +8,7 @@
 
 **English** | [简体中文](./README.zh-CN.md)
 
-For the original project's personal-learning goals, layered-memory design, desktop app, research report, and screenshots, see **[Inno Agent](https://github.com/hhyqhh/inno-agent)**. This repository focuses on the server runtime and does not duplicate that introduction.
+For the original project's personal-learning goals, desktop app, research report, and screenshots, see **[Inno Agent](https://github.com/hhyqhh/inno-agent)**. This server edition now focuses on tenant-scoped chemistry research, experiment records, and reproducible scientific provenance.
 
 Start with the [multi-user Durable guide](./docs/MULTI_USER_DURABLE.md) for the refactor architecture, real-service acceptance results, and production limitations.
 
@@ -29,7 +29,11 @@ See the [multi-user Durable guide](./docs/MULTI_USER_DURABLE.md) and [runtime co
 
 - 👥 **Multi-user Durable server**
   - Better Auth + PostgreSQL personal tenants, independent session concurrency, tenant-scoped credentials and storage, crash recovery, SSE replay, and optional sharded worker routing with dynamic replicas. [Architecture and limits](./docs/MULTI_USER_DURABLE.md).
-- 🧠 **Two-layer memory**
+- 🧪 **Chemistry research tools**
+  - **Experiment records** — tenant-scoped electronic lab notebook entries with structured conditions, raw observations, results, references, optimistic versions, and replay-safe agent tools.
+  - **PubChem + RDKit** — compound metadata lookup, SMILES validation/canonicalization, InChI/InChIKey, descriptors, and optional SVG depictions.
+  - **Crossref literature metadata** — topic and DOI lookups with verifiable bibliographic references.
+- 🧠 **Research memory**
   - **L2 native wiki** — human-readable, agent-queryable pages with hybrid retrieval (lexical BM25 + knowledge graph), LLM-assisted summarization, and PDF/Office/image ingestion.
   - **L3 session recall** — session history indexed into SQLite (FTS5) with threshold-gated cross-conversation retrieval.
 - ⏰ **Proactive scheduler** — cron jobs created in natural language, runnable from the agent, the UI, or the daemon.
@@ -90,7 +94,7 @@ npm run auth:migrate --workspace inno-agent
 npm run server -- --home ./runtime --workspace ./workspace --port 3000
 ```
 
-The operator seeds the provider catalog in `config.json`; each account only picks a default model from it in Settings (provider credentials, search keys, and channel endpoints are server-managed). This is a restricted controlled-deployment runtime, not an internet-facing account-security or production-capacity sign-off. See [Authentication](./docs/AUTHENTICATION.md) and the [multi-user Durable guide](./docs/MULTI_USER_DURABLE.md).
+The operator can seed a shared provider catalog in `config.json`; each account can select those models or add its own Provider in Settings. Tenant-owned base URLs, API keys, headers, and models are stored per tenant in PostgreSQL and masked in API responses, while platform Providers remain read-only. Search keys and channel endpoints are still server-managed. This is a restricted controlled-deployment runtime, not an internet-facing account-security or production-capacity sign-off. See [Authentication](./docs/AUTHENTICATION.md) and the [multi-user Durable guide](./docs/MULTI_USER_DURABLE.md).
 
 ## Configuration
 
@@ -106,7 +110,7 @@ The operator seeds the provider catalog in `config.json`; each account only pick
 }
 ```
 
-`config.json` is the single source of truth for all platform config: deployment fields, the fixed default model, and the server-managed catalog (providers/apiKeys, channel endpoints and credentials, Tavily, content hub). Each provider declares a `baseUrl`, an `api` (`openai-completions` or `anthropic-messages`), an `apiKey`, and a `models[]` list. Operators inject this file into the container; tenants cannot edit it — per-user defaults (memory, smart input, UI theme, scheduler timezone = Asia/Shanghai) are hardcoded and overridden per tenant in `tenant_configs`. This file is the operator-managed catalog — tenants cannot edit providers through the API or UI; their default-model choice is stored per-tenant in PostgreSQL. Each conversation keeps the model it was started with until you switch it.
+`config.json` is the single source of truth for platform config: deployment fields, the fixed default model, and the server-managed catalog (platform providers/apiKeys, channel endpoints and credentials, Tavily, content hub). Each platform provider declares a `baseUrl`, an `api` (`openai-completions`, `openai-responses`, or `anthropic-messages`), an `apiKey`, and a `models[]` list. Operators inject this file and tenants cannot modify its entries. Users can add their own Providers with the same protocols in Settings; those credentials, models, and personal default selections live in the tenant's PostgreSQL `tenant_configs` row and never overwrite `config.json`. Per-user defaults (memory, smart input, UI theme, scheduler timezone = Asia/Shanghai) are stored there too. Each conversation keeps the model it was started with until you switch it.
 
 ### Runtime paths
 
@@ -194,6 +198,7 @@ A [`deploy/Dockerfile.backend`](./deploy/Dockerfile.backend) (API), [`deploy/Doc
 
 ## Use Cases & Docs
 
+- [Chemistry research capabilities](./docs/CHEMISTRY_RESEARCH.md) — experiment schema, PubChem/RDKit/Crossref tools, skills, migration, and safety boundaries.
 - [Multi-user Durable architecture and verification](./docs/MULTI_USER_DURABLE.md) — refactor overview, tenant boundaries, recovery semantics, real-service acceptance, and production gaps.
 - [Durable runtime contract](./docs/DURABLE_RUNTIME.md) — detailed storage, replay, tool, scheduler, and channel behavior.
 - [Authentication and tenant isolation](./docs/AUTHENTICATION.md) — Better Auth setup, and account-security limits.

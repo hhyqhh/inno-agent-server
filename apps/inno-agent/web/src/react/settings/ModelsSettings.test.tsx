@@ -80,6 +80,31 @@ describe("ModelsSettings", () => {
 		expect(screen.getByText("settings.newProvider")).toBeTruthy();
 	});
 
+	it("allows tenant provider mutations while keeping platform providers read-only", () => {
+		const settings = settingsFixture(false);
+		const customModel: InnoModelInfo = {
+			id: "my-model",
+			name: "My model",
+			provider: "custom",
+			reasoning: false,
+			input: ["text"],
+			contextWindow: 32000,
+			maxTokens: 4096,
+		};
+		settings.providerSources = { openai: "server", custom: "tenant" };
+		settings.providers.custom = {
+			baseUrl: "https://custom.example.com/v1",
+			apiKey: "****cret",
+			models: [{ id: customModel.id, name: customModel.name, reasoning: false, input: ["text"], contextWindow: 32000, maxTokens: 4096 }],
+		};
+		settings.configuredModels = [...models, customModel];
+		render(<ModelsSettings settings={settings} />);
+
+		expect(screen.getAllByRole("button", { name: "编辑" })).toHaveLength(1);
+		expect(screen.getAllByRole("button", { name: "删除" })).toHaveLength(1);
+		expect(screen.getByText("settings.newProvider")).toBeTruthy();
+	});
+
 	it("renders the source empty state without add-provider controls when managed", () => {
 		const settings = settingsFixture(true);
 		settings.providers = {};

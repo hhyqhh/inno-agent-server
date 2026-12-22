@@ -180,7 +180,7 @@ export function createTurnStream(options: TurnStreamOptions): Response {
 				let waited = 0;
 				if (segment.toolName === "ask_user_question" && segment.args && typeof segment.args === "object") {
 					// Pop the real question dialog, hold it briefly, auto-resolve —
-					// the recorded tool result already carries the learner's answer.
+					// the recorded tool result already carries the user's answer.
 					emit({ type: "question", questionId: segment.toolCallId, params: segment.args as { questions: never[] } });
 					await wait(QUESTION_WAIT_MS, isCancelled);
 					emit({ type: "question_resolved", questionId: segment.toolCallId });

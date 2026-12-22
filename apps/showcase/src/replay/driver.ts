@@ -1,7 +1,6 @@
 import { EventEmitter } from "@inno-web/stores/event-emitter.js";
 import { appStore } from "@inno-web/stores/app-store.js";
 import { chatStore } from "@inno-web/stores/chat-store.js";
-import { learnerStore } from "@inno-web/stores/learner-store.js";
 import { sessionsStore } from "@inno-web/stores/sessions-store.js";
 import type { CaseDoc } from "../cases.js";
 import { fetchCase } from "../cases.js";
@@ -33,8 +32,8 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  *
  * The driver only orchestrates: turn sequencing, pause/speed (via the shared
  * replayControl the SSE producer reads), seek (detach + canonical prefix),
- * and one-time right-panel tab reveals for the notebook/profile panels —
- * the preview panel reveals itself through the store's file-tool machinery.
+ * and one-time page reveals for the notebook — the preview panel reveals
+ * itself through the store's file-tool machinery.
  */
 export class ReplayDriver extends EventEmitter<ReplayDriverEvents> {
 	caseId: string | null = null;
@@ -45,7 +44,6 @@ export class ReplayDriver extends EventEmitter<ReplayDriverEvents> {
 	private playToken = 0;
 	private attachRequestId = 0;
 	private lastWikiCount = 0;
-	private lastProfileVisible = false;
 	private autoOpenedTabs = new Set<string>();
 
 	constructor() {
@@ -77,7 +75,6 @@ export class ReplayDriver extends EventEmitter<ReplayDriverEvents> {
 		replayControl.paused = false;
 		this.doc = null;
 		this.lastWikiCount = 0;
-		this.lastProfileVisible = false;
 		this.autoOpenedTabs.clear();
 		this.caseId = caseId;
 		chatStore.detach();
@@ -157,23 +154,14 @@ export class ReplayDriver extends EventEmitter<ReplayDriverEvents> {
 		const wikiCount = mockBackend.wikiVisibleCount();
 		if (wikiCount > this.lastWikiCount) {
 			this.lastWikiCount = wikiCount;
-			this.autoOpenPanel("notebook");
-		}
-		const profileVisible = mockBackend.profileVisible();
-		if (profileVisible !== this.lastProfileVisible) {
-			this.lastProfileVisible = profileVisible;
-			if (profileVisible) {
-				void learnerStore.load();
-				this.autoOpenPanel("profile");
-			}
+			this.autoOpenNotebook();
 		}
 	}
 
-	private autoOpenPanel(tab: "notebook" | "profile"): void {
-		if (this.autoOpenedTabs.has(tab)) return;
-		this.autoOpenedTabs.add(tab);
-		// Notebook and learner profile graduated from right-panel tabs to top-level pages.
-		appStore.setPage(tab === "profile" ? "learner" : "notebook");
+	private autoOpenNotebook(): void {
+		if (this.autoOpenedTabs.has("notebook")) return;
+		this.autoOpenedTabs.add("notebook");
+		appStore.setPage("notebook");
 	}
 
 	play(): void {
@@ -205,7 +193,6 @@ export class ReplayDriver extends EventEmitter<ReplayDriverEvents> {
 		mockBackend.setCurrent(this.caseId, pointer);
 		chatStore.loadHistory(this.doc?.messages.slice(0, pointer) ?? [], this.caseId ?? undefined);
 		this.lastWikiCount = mockBackend.wikiVisibleCount();
-		this.lastProfileVisible = mockBackend.profileVisible();
 		this.emit("change", undefined);
 	}
 

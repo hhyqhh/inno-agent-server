@@ -9,7 +9,7 @@ import { createTurnStream, revisionFor } from "./streaming.js";
  * the exported case fixtures.
  *
  * Two faces:
- * - REST (sessions/workspaces/wiki/learner) answers as-of the replay pointer
+ * - REST (sessions/workspaces/wiki) answers as-of the replay pointer
  *   plus per-tool reveal state, so panel data appears the moment the tool
  *   call that produced it finishes streaming.
  * - POST /api/chat/stream returns a paced SSE stream synthesized from the
@@ -133,9 +133,6 @@ export class MockBackend {
 		for (const k of doc.panels.wiki.keyframes) {
 			if (before(k.atMessage)) this.revealedTools.add(k.toolCallId);
 		}
-		for (const e of doc.panels.profile.events) {
-			if (before(e.atMessage)) this.revealedTools.add(e.toolCallId);
-		}
 	}
 
 	markToolRevealed(toolCallId: string): void {
@@ -164,13 +161,6 @@ export class MockBackend {
 	wikiVisibleCount(): number {
 		const doc = this.currentDoc();
 		return doc ? doc.panels.wiki.keyframes.filter((k) => this.isRevealed(k)).length : 0;
-	}
-
-	profileVisible(): boolean {
-		const doc = this.currentDoc();
-		if (!doc) return false;
-		const panel = doc.panels.profile;
-		return panel.firstEventAt !== null && panel.events.some((e) => this.isRevealed(e));
 	}
 
 	private currentDoc(): CaseDoc | undefined {
@@ -321,19 +311,6 @@ export class MockBackend {
 		return jsonResponse({ error: "File not found" }, 404);
 	}
 
-	private emptyProfile() {
-		return {
-			learner_id: "demo-learner",
-			version: 0,
-			updated_at: new Date().toISOString(),
-			goals: [],
-			knowledge_states: [],
-			misconceptions: [],
-			preferences: { explanation_style: [], practice_style: [], feedback_tone: [], avoid: [] },
-			profile_summary: "",
-		};
-	}
-
 	handle(pathname: string, params: URLSearchParams, method: string, init?: RequestInit): Response {
 		const doc = this.currentDoc();
 
@@ -470,12 +447,6 @@ export class MockBackend {
 			});
 		}
 
-	// --- learner profile (L1) ---
-		if (pathname === "/api/learner/profile" && doc) {
-			const panel = doc.panels.profile;
-			return jsonResponse(this.profileVisible() && panel.profile ? panel.profile : this.emptyProfile());
-		}
-
 		// --- settings / misc collections ---
 		if (pathname === "/api/settings") {
 			return jsonResponse({
@@ -484,7 +455,7 @@ export class MockBackend {
 				availableModels: [{ provider: "demo", id: "demo-model", input: ["text"] }],
 				configuredModels: [{ provider: "demo", id: "demo-model", input: ["text"] }],
 				simpleMode: { enabled: false },
-				memory: { l1Enabled: true, l2Enabled: true, l3Enabled: true },
+				memory: { experimentMemoryEnabled: true, l2Enabled: true, l3Enabled: true },
 				ui: { theme: "innospark" },
 				channels: {},
 			});

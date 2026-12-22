@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { FilePlus2, Cpu, TerminalSquare, Zap, GraduationCap, BookOpen, CalendarClock, Puzzle, Settings, History, BookmarkPlus } from "lucide-react";
+import { FilePlus2, Cpu, TerminalSquare, Zap, FlaskConical, BookOpen, CalendarClock, Puzzle, Settings, History, BookmarkPlus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MenuOption, PopoverContent, Tooltip } from "../ui/index.js";
 import type { SlashPaletteEntry } from "./slash-palette-utils.js";
@@ -16,7 +16,7 @@ export interface SlashCommandPaletteProps {
 const APP_ACTION_ICONS = {
 	"new-chat": <FilePlus2 size={15} />,
 	model: <Cpu size={15} />,
-	profile: <GraduationCap size={15} />,
+	experiments: <FlaskConical size={15} />,
 	jobs: <CalendarClock size={15} />,
 	skills: <Puzzle size={15} />,
 	settings: <Settings size={15} />,

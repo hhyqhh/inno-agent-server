@@ -9,46 +9,17 @@ const TASK_TYPE_IDS: TaskType[] = [
 	"daily_review",
 	"weekly_summary",
 	"graphify_update",
-	"learner_profile_reflection",
 	"spaced_review",
 	"check_in_reminder",
 	"push_reminder",
 	"custom_prompt",
 ];
 
-const QUICK_PRESETS: Array<{ label: string; name: string; taskType: TaskType; hour: number; minute: number; prompt: string }> = [
-	{
-		label: "每日学习复习",
-		name: "每日学习复习",
-		taskType: "daily_review",
-		hour: 8,
-		minute: 30,
-		prompt: "汇总昨日笔记中的核心概念，生成 5 道自测题。",
-	},
-	{
-		label: "知识图谱更新",
-		name: "知识图谱增量更新",
-		taskType: "graphify_update",
-		hour: 21,
-		minute: 0,
-		prompt: "扫描今日新增文档与对话沉淀，增量更新知识图谱节点与关联。",
-	},
-	{
-		label: "每周复盘周报",
-		name: "每周学习复盘周报",
-		taskType: "weekly_summary",
-		hour: 20,
-		minute: 0,
-		prompt: "总结本周学习进展、攻克难点与下周建议。",
-	},
-	{
-		label: "未打卡提醒",
-		name: "晚间未打卡提醒",
-		taskType: "check_in_reminder",
-		hour: 21,
-		minute: 30,
-		prompt: "检查今日学习打卡状态，若未完成则发送温和提醒。",
-	},
+const QUICK_PRESETS: Array<{ id: "dailyReview" | "graphifyUpdate" | "weeklySummary" | "checkInReminder"; taskType: TaskType; hour: number; minute: number }> = [
+	{ id: "dailyReview", taskType: "daily_review", hour: 18, minute: 30 },
+	{ id: "graphifyUpdate", taskType: "graphify_update", hour: 21, minute: 0 },
+	{ id: "weeklySummary", taskType: "weekly_summary", hour: 20, minute: 0 },
+	{ id: "checkInReminder", taskType: "check_in_reminder", hour: 21, minute: 30 },
 ];
 
 export interface JobFormState {
@@ -108,11 +79,11 @@ export function JobFormDialog({
 				<div className="inno-stable-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4">
 					{!editingJob ? (
 						<div className="space-y-1.5">
-							<span className="text-xs text-[var(--inno-text-subtle)]">常用预设</span>
+							<span className="text-xs text-[var(--inno-text-subtle)]">{t("jobs.form.quickPresets")}</span>
 							<div className="flex flex-wrap gap-1.5">
 								{QUICK_PRESETS.map((preset) => (
 									<Button
-										key={preset.label}
+										key={preset.id}
 										type="button"
 										variant="secondary"
 										size="xs"
@@ -120,9 +91,9 @@ export function JobFormDialog({
 										onClick={() =>
 											onChange({
 												...form,
-												name: preset.name,
+												name: t(`jobs.presets.${preset.id}.name`),
 												taskType: preset.taskType,
-												prompt: preset.prompt,
+												prompt: t(`jobs.presets.${preset.id}.prompt`),
 												schedule: {
 													...form.schedule,
 													frequency: "daily",
@@ -132,7 +103,7 @@ export function JobFormDialog({
 											})
 										}
 									>
-										{preset.label}
+										{t(`jobs.presets.${preset.id}.label`)}
 									</Button>
 								))}
 							</div>

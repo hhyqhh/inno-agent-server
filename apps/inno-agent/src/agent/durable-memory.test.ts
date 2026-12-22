@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { readManifest } from "../memory/l2/manifest-store.js";
-import { loadEvents, loadProfile } from "../memory/learner/profile-store.js";
+import { experimentBackendFor } from "../memory/experiments/backend.js";
 import { buildDurableInstructions, createDurableMemoryRegistrations, createDurableMemoryTools } from "./durable-memory.js";
 
 const roots: string[] = [];
@@ -85,28 +85,31 @@ describe("durable memory tools", () => {
 		expect(result.details).toEqual({ results: 1 });
 	});
 
-	it("registers replay-safe L1 tools and injects onboarding/context when learnerDataDir is set", async () => {
+	it("registers replay-safe experiment tools and injects bounded experiment context", async () => {
 		const base = root();
-		const learnerDataDir = join(base, "learner");
+		const experimentDataDir = join(base, "experiments");
 		const tools = createDurableMemoryRegistrations({
-			...options(base, "durable-l1"),
-			learnerDataDir,
-			l1Enabled: true,
+			...options(base, "durable-experiment"),
+			experimentDataDir,
+			experimentMemoryEnabled: true,
 		});
-		expect(tools.map((t) => t.name)).toContain("record_learning_event");
-		expect(tools.map((t) => t.name)).toContain("assess_learning_prerequisites");
+		expect(tools.map((t) => t.name)).toContain("create_experiment");
+		expect(tools.map((t) => t.name)).toContain("update_experiment");
 		expect(tools.every((t) => t.replay === "safe")).toBe(true);
 
-		const emptyInstructions = await buildDurableInstructions("BASE", { learnerDataDir, l1Enabled: true });
-		expect(emptyInstructions).toContain("新手引导");
-		const disabledInstructions = await buildDurableInstructions("BASE", { learnerDataDir, l1Enabled: false });
-		expect(disabledInstructions).toBe("BASE");
+		const createTool = tools.find((t) => t.name === "create_experiment")!;
+		const params = { title: "Aspirin recrystallization", objective: "Measure recovery after recrystallization" };
+		const first = await executeTool(createTool, "call-exp-1", params);
+		await executeTool(createTool, "call-exp-1", params);
+		const records = await experimentBackendFor(experimentDataDir).list();
+		expect(records).toHaveLength(1);
+		expect(records[0]!.sessionId).toBe("durable-experiment");
+		expect(first.details.duplicate).toBe(false);
 
-		const recordTool = tools.find((t) => t.name === "record_learning_event")!;
-		const params = { event_type: "goal_declared", context: {}, payload: { goal: "学 Rust" } };
-		await executeTool(recordTool, "call-ev-1", params);
-		await executeTool(recordTool, "call-ev-1", params);
-		expect(await loadEvents(learnerDataDir)).toHaveLength(1);
-		expect((await loadProfile(learnerDataDir)).goals).toHaveLength(1);
+		const instructions = await buildDurableInstructions("BASE", { experimentDataDir, experimentMemoryEnabled: true });
+		expect(instructions).toContain("最近实验记录");
+		expect(instructions).toContain("Aspirin recrystallization");
+		const disabledInstructions = await buildDurableInstructions("BASE", { experimentDataDir, experimentMemoryEnabled: false });
+		expect(disabledInstructions).toBe("BASE");
 	});
 });

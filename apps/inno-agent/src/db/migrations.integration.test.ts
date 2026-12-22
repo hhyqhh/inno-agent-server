@@ -92,6 +92,10 @@ describe("tenant schema on ParadeDB", () => {
 			expect(extensions.rows.map((row) => row.extname).sort()).toEqual(["pg_search", "pg_trgm", "vector"]);
 			const versions = await tenantPool.query("SELECT version FROM schema_migrations ORDER BY version");
 			expect(versions.rows.map((row) => row.version)).toEqual(TENANT_MIGRATIONS.map((migration) => migration.version));
+			const memoryTables = await tenantPool.query(
+				"SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename IN ('experiment_records', 'experiment_operations', 'l1_profiles', 'l1_events') ORDER BY tablename",
+			);
+			expect(memoryTables.rows.map((row) => row.tablename)).toEqual(["experiment_operations", "experiment_records"]);
 		} finally {
 			await tenantPool.end();
 		}

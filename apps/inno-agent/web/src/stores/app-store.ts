@@ -4,12 +4,12 @@ import { syncNavigationHistory } from "./navigation-history.js";
 
 /**
  * The right panel only hosts the artifact/file browser now — notebook,
- * profile, skills and jobs graduated to full pages in the workbench nav.
+ * profile, skills, experiments and jobs graduated to full pages in the workbench nav.
  * The type remains so legacy call sites keep compiling until Phase 11.
  */
 export type RightPanelTab = "preview";
 /** Top-level main-area pages (new IA): chat plus the workbench feature pages. */
-export type AppPage = "chat" | "notebook" | "skills" | "learner" | "jobs";
+export type AppPage = "chat" | "notebook" | "skills" | "experiments" | "jobs";
 export type { WorkspaceMode };
 export type SettingsTab = "general" | "lab" | "models" | "memory" | "integrations" | "channels" | "about";
 
@@ -17,7 +17,7 @@ interface AppStoreEvents {
 	change: void;
 }
 
-const VALID_PAGES: AppPage[] = ["chat", "notebook", "skills", "learner", "jobs"];
+const VALID_PAGES: AppPage[] = ["chat", "notebook", "skills", "experiments", "jobs"];
 let workspaceWidthSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
@@ -30,7 +30,8 @@ const TAB_TO_PAGE: Record<string, AppPage> = {
 	wiki: "notebook",
 	graph: "notebook",
 	skills: "skills",
-	profile: "learner",
+	profile: "experiments",
+	experiments: "experiments",
 	jobs: "jobs",
 };
 
@@ -38,6 +39,7 @@ const TAB_TO_PAGE: Record<string, AppPage> = {
 export function pageFromSearch(search: string): AppPage {
 	const params = new URLSearchParams(search);
 	const page = params.get("page");
+	if (page === "learner") return "experiments";
 	if (page && (VALID_PAGES as string[]).includes(page)) return page as AppPage;
 	const tab = params.get("tab");
 	if (tab && TAB_TO_PAGE[tab]) return TAB_TO_PAGE[tab];

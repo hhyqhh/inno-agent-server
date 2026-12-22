@@ -6,7 +6,7 @@ import {
 	EditorContentSkeleton,
 	JobRunHistorySkeleton,
 	JobsListSkeleton,
-	LearnerBodySkeleton,
+	ExperimentBodySkeleton,
 	Skeleton,
 	SkillsBodySkeleton,
 	WorkspacePanelSkeleton,
@@ -42,7 +42,7 @@ describe("Skeleton & PageSkeletons", () => {
 	it.each(["light", "dark"])("renders all workbench skeletons with busy status in %s theme", (theme) => {
 		const components = [
 			<SkillsBodySkeleton key="skills" variant="library" />,
-			<LearnerBodySkeleton key="learner" />,
+			<ExperimentBodySkeleton key="experiments" />,
 			<CheckInCardSkeleton key="checkin-full" />,
 			<CheckInCardBodySkeleton key="checkin-body" />,
 			<JobsListSkeleton key="jobs-list" />,

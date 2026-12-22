@@ -120,10 +120,10 @@ export function SkillsBodySkeleton({
 	);
 }
 
-export function LearnerBodySkeleton() {
+export function ExperimentBodySkeleton() {
 	return (
 		<div className="space-y-5" role="status" aria-busy="true">
-			{/* Unified 4-column KPI strip matching LearnerKpiStrip */}
+			{/* Unified 4-column KPI strip for experiment status */}
 			<div className="grid grid-cols-2 divide-y divide-[var(--inno-border)] overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] lg:grid-cols-4 lg:divide-x lg:divide-y-0">
 				{Array.from({ length: 4 }).map((_, index) => (
 					<div key={index} className="space-y-2.5 p-4">

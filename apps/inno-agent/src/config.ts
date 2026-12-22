@@ -29,12 +29,10 @@ export interface InnoProviderConfig {
 
 export interface InnoMemoryConfig {
 	/**
-	 * When true (default), the L1 learner profile is active: the per-turn
-	 * context pack (profile + recent events) is injected into the system prompt
-	 * and the learner tools record/update the profile. When false, the profile
-	 * is neither injected nor mutated.
+	 * When true (default), recent experiment summaries are injected and the
+	 * agent can read/create/update tenant-scoped electronic lab notebook entries.
 	 */
-	l1Enabled: boolean;
+	experimentMemoryEnabled: boolean;
 	/**
 	 * When true (default), L2 Wiki memory is active: the `l2_archive` /
 	 * `l2_query` tools can write and read the knowledge base. When false, those
@@ -361,9 +359,9 @@ export function normalizeProviderConfig(provider: Partial<InnoProviderConfig>): 
 }
 
 export function normalizeMemoryConfig(memory: Partial<InnoMemoryConfig> | undefined): InnoMemoryConfig {
-	// All three memory layers default to ON; only an explicit `false` disables one.
+	// All memory domains default to ON; only an explicit `false` disables one.
 	return {
-		l1Enabled: memory?.l1Enabled !== false,
+		experimentMemoryEnabled: memory?.experimentMemoryEnabled !== false,
 		l2Enabled: memory?.l2Enabled !== false,
 		l3Enabled: memory?.l3Enabled !== false,
 	};
@@ -494,6 +492,8 @@ export function normalizeContentHubConfig(
 export interface ConfigNormalizationOptions {
 	/** Tenant accounts may be created before their first provider is configured. */
 	allowEmptyProviders?: boolean;
+	/** A tenant selection may reference a provider from the server-managed catalog. */
+	allowExternalDefaultModel?: boolean;
 }
 
 export function normalizeConfig(
@@ -522,10 +522,10 @@ export function normalizeConfig(
 	const defaultModel = config.defaultModel?.trim() || fallback?.model || "";
 	const defaultProviderConfig = providers[defaultProvider];
 	const hasDefaultModel = defaultProviderConfig?.models.some((model) => model.id === defaultModel);
-	// A tenant record carries no providers — the catalog lives in the
-	// deployment config, so the stored selection cannot be validated here and
-	// must be kept verbatim instead of being reset to the empty fallback.
-	const unverifiable = Object.keys(providers).length === 0;
+	// Tenant records can select a server-managed provider that is not repeated
+	// in their own provider map. Preserve that external selection instead of
+	// resetting it to the first tenant-owned model.
+	const unverifiable = Object.keys(providers).length === 0 || options.allowExternalDefaultModel === true;
 
 	return {
 		defaultProvider: hasDefaultModel || unverifiable ? defaultProvider : fallback?.provider || "",

@@ -188,6 +188,11 @@ beforeAll(async () => {
 				res.end(JSON.stringify({ skills: [] }));
 				return;
 			}
+			if (req.method === "GET" && req.url === "/models") {
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end(JSON.stringify({ data: [{ id: "tenant-model" }, { id: "other-model" }] }));
+				return;
+			}
 			providerRequests.push({ authorization: req.headers.authorization ?? "", body });
 			if (body.includes("请用一句简短的中文短语概括")) {
 				const topic = body.includes("durable-topic-first-a") || body.includes("durable-topic-third-a")
@@ -407,7 +412,7 @@ beforeAll(async () => {
 				api: "openai-completions",
 				models: [{ id: "dummy-model" }],
 			},
-			// Server-managed catalog: tenants can only select, never edit.
+			// Server-managed catalog: tenants can select but never edit this entry.
 			shared: {
 				baseUrl: providerOrigin,
 				apiKey: "integration-test-secret",
@@ -809,19 +814,24 @@ describe("settings and model credential isolation", () => {
 		// providers (keys masked) and the deployment default model.
 		const initial = await (await api(cookieA, "/api/settings")).json() as {
 			providers: Record<string, { apiKey?: string }>;
+			providerSources: Record<string, "server" | "tenant">;
+			serverManaged: { providers: boolean };
 			defaultProvider: string;
 			defaultModel: string;
 			availableModels: unknown[];
 		};
 		expect(initial.providers.shared.apiKey).toBe("****cret");
+		expect(initial.providerSources.shared).toBe("server");
+		expect(initial.serverManaged.providers).toBe(false);
 		expect(initial.defaultProvider).toBe("shared");
 		expect(initial.defaultModel).toBe("tenant-model");
 		expect(initial.availableModels.length).toBeGreaterThan(0);
 
-		// Provider write endpoints are gone: tenants can only select a model.
+		// Platform providers stay read-only; tenant-owned providers use a
+		// separate ID and are persisted in that tenant's PostgreSQL config.
 		expect((await api(cookieA, "/api/settings/providers", {
 			method: "PUT", body: JSON.stringify({ providerId: "shared", baseUrl: providerOrigin, apiKey: "x" }),
-		})).status).toBe(404);
+		})).status).toBe(403);
 
 		const selectModel = async (cookie: string, modelId: string) => {
 			const response = await api(cookie, "/api/settings/model", {
@@ -835,6 +845,46 @@ describe("settings and model credential isolation", () => {
 		// stays identical but the default model differs per tenant.
 		expect((await (await api(cookieA, "/api/settings")).json() as { defaultModel: string }).defaultModel).toBe("tenant-model");
 		expect((await (await api(cookieB, "/api/settings")).json() as { defaultModel: string }).defaultModel).toBe("other-model");
+
+		const configureProvider = async (cookie: string, apiKey: string) => {
+			const response = await api(cookie, "/api/settings/providers", {
+				method: "PUT",
+				body: JSON.stringify({
+					providerId: "tenant-custom",
+					baseUrl: providerOrigin,
+					apiKey,
+					api: "openai-completions",
+					makeDefault: true,
+					models: [{ id: "tenant-model", name: "Tenant stub" }],
+				}),
+			});
+			expect(response.status).toBe(200);
+			return response.json() as Promise<{
+				providers: Record<string, { apiKey: string }>;
+				providerSources: Record<string, "server" | "tenant">;
+			}>;
+		};
+		const settingsA = await configureProvider(cookieA, "tenant-a-secret");
+		expect(settingsA.providers["tenant-custom"].apiKey).toBe("****cret");
+		expect(settingsA.providerSources["tenant-custom"]).toBe("tenant");
+		expect(settingsA.providers.shared.apiKey).toBe("****cret");
+		const beforeB = await (await api(cookieB, "/api/settings")).json() as { providers: Record<string, unknown> };
+		expect(beforeB.providers["tenant-custom"]).toBeUndefined();
+		const settingsB = await configureProvider(cookieB, "tenant-b-secret");
+		expect(settingsB.providers["tenant-custom"].apiKey).toBe("****cret");
+
+		// Model probing can reuse the tenant's stored credential, but never the
+		// platform provider's credential with a caller-supplied endpoint.
+		const probe = await api(cookieA, "/api/settings/providers/probe-models", {
+			method: "POST",
+			body: JSON.stringify({ providerId: "tenant-custom", baseUrl: providerOrigin, apiKey: "", api: "openai-completions" }),
+		});
+		expect(probe.status).toBe(200);
+		expect(await probe.json()).toEqual({ models: ["tenant-model", "other-model"] });
+		expect((await api(cookieA, "/api/settings/providers/probe-models", {
+			method: "POST",
+			body: JSON.stringify({ providerId: "shared", baseUrl: providerOrigin, apiKey: "****cret", api: "openai-completions" }),
+		})).status).toBe(403);
 
 		expect((await api(cookieB, "/api/settings/memory", {
 			method: "PUT", body: JSON.stringify({ l2Enabled: false }),
@@ -850,6 +900,7 @@ describe("settings and model credential isolation", () => {
 		expect(independentA.memory).toMatchObject({ l2Enabled: true, l3Enabled: true });
 		expect(independentA.ui.theme).toBe("light");
 		expect(independentA.providers.shared.apiKey).toBe("****cret");
+		expect(independentA.providers["tenant-custom"].apiKey).toBe("****cret");
 		expect(await readFile(join(home, "config", "config.json"), "utf-8")).toBe(globalConfigBefore);
 
 		const createSession = async (cookie: string) => {
@@ -877,8 +928,8 @@ describe("settings and model credential isolation", () => {
 			expect(response.status, JSON.stringify({ responseBody, serverLog: output.slice(-12_000) })).toBe(200);
 			expect(responseBody).toMatchObject({ response: "tenant stub response" });
 		}
-		expect(providerRequests.find((request) => request.body.includes("tenant-a-main-prompt"))?.authorization).toBe("Bearer integration-test-secret");
-		expect(providerRequests.find((request) => request.body.includes("tenant-b-main-prompt"))?.authorization).toBe("Bearer integration-test-secret");
+		expect(providerRequests.find((request) => request.body.includes("tenant-a-main-prompt"))?.authorization).toBe("Bearer tenant-a-secret");
+		expect(providerRequests.find((request) => request.body.includes("tenant-b-main-prompt"))?.authorization).toBe("Bearer tenant-b-secret");
 
 		const sideQuestions = await Promise.all([
 			api(cookieA, "/api/btw/ask", {
@@ -892,8 +943,8 @@ describe("settings and model credential isolation", () => {
 			expect(response.status).toBe(200);
 			expect(await response.json()).toMatchObject({ answer: "tenant stub response" });
 		}
-		expect(providerRequests.find((request) => request.body.includes("tenant-a-side-question"))?.authorization).toBe("Bearer integration-test-secret");
-		expect(providerRequests.find((request) => request.body.includes("tenant-b-side-question"))?.authorization).toBe("Bearer integration-test-secret");
+		expect(providerRequests.find((request) => request.body.includes("tenant-a-side-question"))?.authorization).toBe("Bearer tenant-a-secret");
+		expect(providerRequests.find((request) => request.body.includes("tenant-b-side-question"))?.authorization).toBe("Bearer tenant-b-secret");
 
 		expect((await api(cookieA, "/api/settings/content-hub", {
 			method: "PUT", body: JSON.stringify({ token: "must-not-be-shared" }),
@@ -910,6 +961,11 @@ describe("settings and model credential isolation", () => {
 		expect((await api(cookieB, "/api/skills/tenant-skill/content")).status).toBe(404);
 
 		expect((await api(cookieB, "/api/settings/providers/shared", { method: "DELETE" })).status).toBe(404);
+		await selectModel(cookieB, "other-model");
+		expect((await api(cookieB, "/api/settings/providers/tenant-custom", { method: "DELETE" })).status).toBe(200);
+		const afterDelete = await (await api(cookieB, "/api/settings")).json() as { providers: Record<string, unknown> };
+		expect(afterDelete.providers["tenant-custom"]).toBeUndefined();
+		expect(afterDelete.providers.shared).toBeDefined();
 		expect((await (await api(cookieA, "/api/settings")).json() as { defaultModel: string }).defaultModel).toBe("tenant-model");
 		expect(await readFile(join(home, "config", "config.json"), "utf-8")).toBe(globalConfigBefore);
 	}, 90_000);

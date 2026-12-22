@@ -70,6 +70,7 @@ import { LocalFsWorkspaceStore } from "../workspace/local-fs-workspace-store.js"
 import type { WorkspaceStore } from "../workspace/workspace-store.js";
 import { buildGlobalSkillsSection } from "./skills.js";
 import { createTavilyTools } from "./tavily-tools.js";
+import { createChemistryTools } from "./chemistry-tools.js";
 import { formatRecallForPrompt, ScopedL3Memory } from "../memory/l3/l3-tools.js";
 import { logger } from "../logger.js";
 
@@ -225,10 +226,11 @@ function bindChannelRegistry(
 }
 
 const SIDE_QUESTION_SYSTEM_PROMPT = [
-	"你是学习对话的“旁注问答”通道。学生正在主线学习对话中,临时向你提了一个顺带的问题。",
-	"规则:基于提供的对话片段回答;简洁直接,不要把回答扩展成一节新课;不要声称自己查阅了资料或运行了程序(你没有工具);",
-	"如果问题与对话片段无关,直接回答问题本身即可;如果片段缺失或不足,明说“主对话里还没有相关信息”。",
-	"用中文回答,除非学生用其他语言提问。",
+	"你是化学科研对话的“旁注问答”通道。研究人员正在主线对话中，临时向你提了一个顺带的问题。",
+	"规则：基于提供的对话片段回答；简洁直接，不要把回答扩展成一节新课；不要声称自己查阅了资料或运行了程序（你没有工具）。",
+	"涉及化学品性质、实验数据或文献结论时，不得编造；片段不足就明确说明需要核验。",
+	"如果问题与对话片段无关，直接回答问题本身即可；如果片段缺失或不足，明说“主对话里还没有相关信息”。",
+	"用中文回答，除非研究人员用其他语言提问。",
 ].join("\n");
 
 export class DurableModelNotFoundError extends Error {
@@ -1077,11 +1079,11 @@ export class DurableSessionService {
 						};
 						const memory = {
 							sessionId: id,
-							learnerDataDir: join(tenantDataRoot, "learner"),
+							experimentDataDir: join(tenantDataRoot, "experiments"),
 							l2DataDir: join(tenantDataRoot, "l2"),
 							workspaceDir,
 							files: workspaceFiles,
-							l1Enabled: config.memory?.l1Enabled !== false,
+							experimentMemoryEnabled: config.memory?.experimentMemoryEnabled !== false,
 							l2Enabled: config.memory?.l2Enabled !== false,
 							l3: { memory: l3Memory, enabled: config.memory?.l3Enabled !== false },
 						};
@@ -1163,6 +1165,7 @@ export class DurableSessionService {
 							extraTools: [
 								...createDocumentTools({ restrictToWorkspace: true, workspaceDir, files: workspaceFiles }),
 								...createTavilyTools({ current: config }),
+								...createChemistryTools(),
 								...bindToolsToTenant(this.options.getSchedulerTools?.() ?? [], tenant, this.options.tenantStore),
 							],
 						}).catch(async (error: unknown) => {

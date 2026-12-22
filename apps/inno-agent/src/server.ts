@@ -52,9 +52,9 @@ import { handleSkillsRoutes } from "./server/routes/skills.js";
 import { handleWorkspacesRoutes } from "./server/routes/workspaces.js";
 import { handleSessionsRoutes } from "./server/routes/sessions.js";
 import { handleWikiRoutes } from "./server/routes/wiki.js";
-import { handleLearnerRoutes } from "./server/routes/learner.js";
-import { setL1BackendResolver } from "./memory/learner/l1-backend.js";
-import { PgL1Backend } from "./memory/learner/pg-l1-backend.js";
+import { handleExperimentRoutes } from "./server/routes/experiments.js";
+import { setExperimentBackendResolver } from "./memory/experiments/backend.js";
+import { PgExperimentBackend } from "./memory/experiments/pg-backend.js";
 import { setL2BackendResolver } from "./memory/l2/l2-backend.js";
 import { PgL2Backend } from "./memory/l2/pg-l2-backend.js";
 import { createObjectStore, normalizeObjectStorageConfig, type ObjectStore } from "./object-store/index.js";
@@ -256,12 +256,12 @@ const workspaceStoreForRequest = (request: HttpReq): WorkspaceStore => {
 {
 	const memoryPool = auth.tenantStore.database;
 	const tenantMemoryRoot = resolve(dataDir, "tenants");
-	setL1BackendResolver((resolvedDir) => {
+	setExperimentBackendResolver((resolvedDir) => {
 		const parts = relative(tenantMemoryRoot, resolvedDir).split(sep);
-		if (parts.length !== 2 || parts[1] !== "learner") return null;
+		if (parts.length !== 2 || parts[1] !== "experiments") return null;
 		const tenantId = parts[0];
 		if (!tenantId || tenantId.startsWith(".")) return null;
-		return new PgL1Backend(memoryPool, tenantId);
+		return new PgExperimentBackend(memoryPool, tenantId);
 	});
 	setL2BackendResolver((resolvedDir) => {
 		const parts = relative(tenantMemoryRoot, resolvedDir).split(sep);
@@ -1279,8 +1279,8 @@ const { dispatch: dispatchRoutes } = createRouteDispatcher({
 	// --- Wiki + L2 raw upload API (extracted to server/routes/wiki.ts) ---
 	wiki: (req, res, method, url) => handleWikiRoutes(req, res, method, url, { dataDir }),
 
-	// --- Learner profile API (L1, backed by PgL1Backend) ---
-	learner: (req, res, method, url) => handleLearnerRoutes(req, res, method, url, { dataDir }),
+	// --- Experiment memory API (tenant-scoped PostgreSQL) ---
+	experiments: (req, res, method, url) => handleExperimentRoutes(req, res, method, url, { dataDir }),
 
 
 	// --- Workspace API + registry + session binding (extracted to server/routes/workspaces.ts) ---

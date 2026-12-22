@@ -141,7 +141,7 @@ export async function executeJob(
 			jobId: job.id,
 			runId,
 			success: false,
-			error: "Selected learning schedule slot is no longer available.",
+			error: "Selected research schedule slot is no longer available.",
 			};
 		}
 		// Continue without attaching this run to a current-day occurrence.
@@ -163,7 +163,7 @@ export async function executeJob(
 	try {
 		if (isCheckInReminder && await checkInStore?.isCheckedInToday()) {
 			const finishedAt = new Date();
-			const output = "今天已经完成学习打卡，跳过提醒。";
+			const output = "今天已经完成研究任务打卡，跳过提醒。";
 			jobStore.appendRun({
 				id: runId,
 				jobId: job.id,
@@ -211,7 +211,7 @@ export async function executeJob(
 			pushSkippedReason = "No channel configured";
 		}
 
-		// Scheduled learning runs are headless — without a notice the user has
+		// Scheduled research runs are headless — without a notice the user has
 		// no signal at all that the task fired. Best-effort ping through the
 		// first registered default channel; never fails the run.
 		if (trigger === "scheduled" && !isReminderJob && !pushedToChannel) {
@@ -427,14 +427,14 @@ function formatReminderOutput(prompt: string): string {
 	const trimmed = prompt.trim();
 	if (!trimmed) return "提醒时间到了。";
 	return trimmed
-		.replace(/^提醒学习者[：:]\s*/, "")
+		.replace(/^提醒研究人员[：:]\s*/, "")
 		.replace(/^提醒我[：:]\s*/, "")
 		.trim() || trimmed;
 }
 
 function formatCheckInReminderOutput(prompt: string): string {
 	const trimmed = prompt.trim();
-	return trimmed || "今天还有学习任务未完成。完成今日计划后，学习打卡会自动完成。";
+	return trimmed || "今天还有科研任务未完成。完成今日计划后，研究任务打卡会自动完成。";
 }
 
 function inferChannel(job: ScheduledJob, channelRegistry: ChannelRegistry): ScheduledJob["channel"] | undefined {

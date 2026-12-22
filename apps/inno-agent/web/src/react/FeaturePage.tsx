@@ -5,7 +5,7 @@ import type { AppPage } from "../stores/app-store.js";
 import {
 	CheckInCardSkeleton,
 	JobsListSkeleton,
-	LearnerBodySkeleton,
+	ExperimentBodySkeleton,
 	Skeleton,
 	SkillsBodySkeleton,
 	WORKBENCH_PAGE_CONTAINER_CLASS,
@@ -15,7 +15,7 @@ import {
 
 const Notebook = lazy(() => import("./Notebook.js").then((mod) => ({ default: mod.Notebook })));
 const JobsPanel = lazy(() => import("./JobsPanel.js").then((mod) => ({ default: mod.JobsPanel })));
-const LearnerProfilePanel = lazy(() => import("./LearnerProfilePanel.js").then((mod) => ({ default: mod.LearnerProfilePanel })));
+const ExperimentRecordsPanel = lazy(() => import("./ExperimentRecordsPanel.js").then((mod) => ({ default: mod.ExperimentRecordsPanel })));
 const SkillsPanel = lazy(() => import("./SkillsPanel.js").then((mod) => ({ default: mod.SkillsPanel })));
 
 export type FeaturePageId = Exclude<AppPage, "chat">;
@@ -23,7 +23,7 @@ export type FeaturePageId = Exclude<AppPage, "chat">;
 const PAGE_TITLE_KEYS: Record<FeaturePageId, string> = {
 	notebook: "notebook.title",
 	skills: "skills.title",
-	learner: "profile.title",
+	experiments: "experiments.title",
 	jobs: "jobs.title",
 };
 
@@ -48,7 +48,7 @@ export function PageSkeleton({ page }: { page: FeaturePageId }) {
 					</div>
 				</div>
 			);
-		case "learner":
+		case "experiments":
 			return (
 				<div className={WORKBENCH_PAGE_SCROLL_CLASS}>
 					<div className={WORKBENCH_PAGE_CONTAINER_CLASS} role="status" aria-busy="true">
@@ -64,7 +64,7 @@ export function PageSkeleton({ page }: { page: FeaturePageId }) {
 								<Skeleton className="h-8 w-24 rounded-full" />
 							</div>
 						</div>
-						<LearnerBodySkeleton />
+						<ExperimentBodySkeleton />
 					</div>
 				</div>
 			);
@@ -125,8 +125,8 @@ function PageContent({ page, isDesktopWindow }: { page: FeaturePageId; isDesktop
 			return <Notebook desktopManagedSidebar={isDesktopWindow} />;
 		case "skills":
 			return <SkillsPanel dndManager={dndManager} />;
-		case "learner":
-			return <LearnerProfilePanel />;
+		case "experiments":
+			return <ExperimentRecordsPanel />;
 		case "jobs":
 			return <JobsPanel />;
 	}
@@ -142,7 +142,7 @@ export function FeaturePage({ page, isDesktopWindow = false }: { page: FeaturePa
 	return (
 		<div className="inno-feature-page flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-[var(--inno-chat-bg)]">
 			<header className="inno-feature-header flex shrink-0 items-center justify-between gap-2 border-b border-[var(--inno-border)] px-5 py-3">
-				<h1 className="text-[length:calc(var(--inno-ui-font-size)+1px)] font-medium text-[var(--inno-text)]">{t(isDesktopWindow && page === "learner" ? "profile.windowTitle" : PAGE_TITLE_KEYS[page])}</h1>
+				<h1 className="text-[length:calc(var(--inno-ui-font-size)+1px)] font-medium text-[var(--inno-text)]">{t(PAGE_TITLE_KEYS[page])}</h1>
 			</header>
 			<div className="inno-feature-page-panel inno-desktop-panel-surface min-h-0 flex-1">
 				<div className="inno-feature-page-scroll inno-stable-scroll h-full min-h-0 overflow-y-auto">

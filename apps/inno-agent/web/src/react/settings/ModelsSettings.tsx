@@ -192,6 +192,9 @@ function ModelEditForm({ model, settings, onClose }: {
 export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 	const { t, i18n } = useTranslation();
 	const managed = settings.serverManaged?.providers ?? false;
+	const tenantProviders = Object.fromEntries(
+		Object.entries(settings.providers).filter(([providerId]) => settings.providerSources?.[providerId] === "tenant"),
+	);
 	const [editingModel, setEditingModel] = useState<string | null>(null);
 	const { isSavingModel, storeError } = useStoreSnapshot(settingsStore, () => ({
 		isSavingModel: settingsStore.isSavingModel,
@@ -236,6 +239,7 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 				<div className="grid gap-6">
 					{[...groups.entries()].map(([providerId, providerModels]) => {
 						const providerConfig = settings.providers[providerId];
+						const providerManaged = managed || settings.providerSources?.[providerId] === "server";
 						const preset = findPreset(providerId, providerConfig?.baseUrl);
 						const presetLabel = preset ? presetDisplayName(preset, i18n.language) : providerId;
 						const host = extractHost(providerConfig?.baseUrl);
@@ -276,7 +280,7 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 									{providerModels.map((model) => {
 										const key = modelKey(model);
 										const current = settings.defaultProvider === model.provider && settings.defaultModel === model.id;
-										const isEditing = !managed && editingModel === key;
+										const isEditing = !providerManaged && editingModel === key;
 
 										if (isEditing) {
 											return (
@@ -326,7 +330,7 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 												</div>
 
 												<div className="flex shrink-0 items-center gap-1.5">
-													{!managed ? (
+													{!providerManaged ? (
 														<>
 															<IconButton
 																size="xs"
@@ -386,8 +390,8 @@ export function ModelsSettings({ settings }: { settings: InnoSettings }) {
 				</div>
 			)}
 
-			{/* New Provider — hidden when the operator manages the catalog. */}
-			{!managed ? <AddProviderWizard providers={settings.providers} /> : null}
+			{/* New Provider — tenant-owned providers never expose platform credentials. */}
+			{!managed ? <AddProviderWizard providers={tenantProviders} /> : null}
 		</SettingsSection>
 	);
 }

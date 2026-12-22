@@ -29,7 +29,7 @@ function settingsFixture(): InnoSettings {
 		providers: {},
 		availableModels: [],
 		configuredModels: [],
-		memory: { l1Enabled: true, l2Enabled: true, l3Enabled: true },
+		memory: { experimentMemoryEnabled: true, l2Enabled: true, l3Enabled: true },
 		smartInput: { enabled: true, allowDrag: true, allowRightClick: true, allowAgentCommands: true, rules: [] },
 		channels: {},
 	} as InnoSettings;
@@ -80,6 +80,20 @@ describe("SettingsOverlay", () => {
 		expect(header.getAttribute("data-scrolled")).toBe("false");
 		expect(header.textContent).toContain("settings.tabs.lab");
 		expect(scroller.scrollTop).toBe(0);
+	});
+
+	it("labels memory switches and saves experiment memory changes", () => {
+		vi.spyOn(settingsStore, "load").mockResolvedValue(undefined);
+		const saveMemory = vi.spyOn(settingsStore, "saveMemory").mockResolvedValue(undefined);
+		settingsStore.settings = settingsFixture();
+		appStore.openSettings("memory");
+		render(<SettingsOverlay />);
+
+		for (const namespace of ["experiments", "l2", "memory"]) {
+			expect(screen.getByRole("switch", { name: `settings.${namespace}.title` })).toBeTruthy();
+		}
+		fireEvent.click(screen.getByRole("switch", { name: "settings.experiments.title" }));
+		expect(saveMemory).toHaveBeenCalledWith({ experimentMemoryEnabled: false });
 	});
 
 	it("keeps the floating two-column modal and centered 680px content on narrow desktops", () => {

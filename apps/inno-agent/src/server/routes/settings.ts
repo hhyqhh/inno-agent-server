@@ -1,10 +1,13 @@
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
+import { probeProviderModels } from "../../agent/model-probe.js";
 import {
 	normalizeSmartInputConfig,
 	normalizeUiConfig,
 	setDefaultModel,
+	upsertProvider,
 	type InnoConfig,
 	type InnoModelConfig,
+	type InnoProviderConfig,
 	type InnoSmartInputConfig,
 } from "../../config.js";
 import { logger } from "../../logger.js";
@@ -99,6 +102,60 @@ function buildSafeSettings(config: InnoConfig) {
 	};
 }
 
+function parseModelConfig(value: unknown): InnoModelConfig {
+	if (!value || typeof value !== "object") throw new Error("Invalid model");
+	const record = value as Record<string, unknown>;
+	const id = typeof record.id === "string" ? record.id.trim() : "";
+	if (!id) throw new Error("Model id is required");
+	return {
+		id,
+		name: typeof record.name === "string" && record.name.trim() ? record.name.trim() : id,
+		reasoning: Boolean(record.reasoning),
+		input: Array.isArray(record.input) && record.input.includes("image") ? ["text", "image"] : ["text"],
+		contextWindow: typeof record.contextWindow === "number" ? record.contextWindow : Number(record.contextWindow ?? 128000),
+		maxTokens: typeof record.maxTokens === "number" ? record.maxTokens : Number(record.maxTokens ?? 8192),
+	};
+}
+
+function parseStringHeaders(value: unknown): Record<string, string> | undefined {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+	const headers: Record<string, string> = {};
+	for (const [key, headerValue] of Object.entries(value as Record<string, unknown>)) {
+		const normalizedKey = key.trim();
+		if (normalizedKey && typeof headerValue === "string") headers[normalizedKey] = headerValue;
+	}
+	return Object.keys(headers).length > 0 ? headers : undefined;
+}
+
+function parseProviderPayload(body: Record<string, unknown>): {
+	providerId: string;
+	provider: InnoProviderConfig;
+	makeDefault: boolean;
+	preserveApiKey: boolean;
+	preserveHeaders: boolean;
+} {
+	const providerId = typeof body.providerId === "string" ? body.providerId.trim() : "";
+	if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(providerId)) {
+		throw new Error("Provider id must use letters, numbers, dot, underscore, or dash");
+	}
+	const headers = parseStringHeaders(body.headers);
+	return {
+		providerId,
+		provider: {
+			baseUrl: typeof body.baseUrl === "string" ? body.baseUrl.trim() : "",
+			apiKey: typeof body.apiKey === "string" ? body.apiKey : "",
+			api: typeof body.api === "string" ? body.api.trim() : "openai-completions",
+			...(headers ? { headers } : {}),
+			...(body.authHeader === true ? { authHeader: true } : {}),
+			...(body.bypassProxy === true ? { bypassProxy: true } : {}),
+			models: (Array.isArray(body.models) ? body.models : []).map(parseModelConfig),
+		},
+		makeDefault: Boolean(body.makeDefault),
+		preserveApiKey: Boolean(body.preserveApiKey),
+		preserveHeaders: !Object.prototype.hasOwnProperty.call(body, "headers"),
+	};
+}
+
 
 
 /**
@@ -124,19 +181,26 @@ export async function handleSettingsRoutes(
 	// Durable runtimes read the config when a session is opened, so there is no
 	// live process-wide registry to synchronise after a settings change.
 	const sync = (): void => {};
-	// The read surface shows the effective config: server-managed providers,
-	// search and channel endpoints from the deployment config merged with this
-	// tenant's selections. Writes below still persist the tenant record only.
+	// The read surface combines the operator catalog with this tenant's own
+	// providers and selections. Provider writes below persist only the tenant
+	// record, never the deployment config.
 	const effective = () => mergeTenantConfig(ctx.getConfig(), config);
 	const safeSettings = () => {
-		const view = buildSafeSettings(effective());
-		// The sandbox is platform-level: a tenant neither sees nor edits it.
-		// Providers, web-search and channel credentials are server-managed in
-		// this deployment; tenants only pick a default model and flip
-		// channel/memory toggles, so the payload tells the UI to hide those
-		// edit affordances.
-		return { ...view, sandbox: undefined, sandboxEditable: false,
-			serverManaged: { providers: true, tavily: true, channelCredentials: true } };
+		const resolved = effective();
+		const view = buildSafeSettings(resolved);
+		const platformProviders = ctx.getConfig().providers;
+		// Platform providers remain read-only. Tenant-owned providers are
+		// editable, and the source map lets the UI distinguish the two.
+		return {
+			...view,
+			sandbox: undefined,
+			sandboxEditable: false,
+			providerSources: Object.fromEntries(Object.keys(resolved.providers).map((id) => [
+				id,
+				platformProviders[id] ? "server" : "tenant",
+			])),
+			serverManaged: { providers: false, tavily: true, channelCredentials: true },
+		};
 	};
 	const rejectSharedRuntime = (feature: string): true => {
 		json(res, 409, { error: `${feature} is unavailable until its runtime is tenant-scoped` });
@@ -162,6 +226,110 @@ export async function handleSettingsRoutes(
 		config.defaultModel = model;
 		await save(config);
 		json(res, 200, { defaultProvider: provider, defaultModel: model });
+		return true;
+	}
+
+	if ((method === "PUT" || method === "POST" || method === "PATCH") && url === "/api/settings/providers") {
+		try {
+			const payload = parseProviderPayload((await readBody(req)) as Record<string, unknown>);
+			if (payload.provider.bypassProxy) {
+				json(res, 400, { error: "bypassProxy is process-global and unavailable for tenant providers" });
+				return true;
+			}
+			if (ctx.getConfig().providers[payload.providerId]) {
+				json(res, 403, { error: "Platform providers are managed by the server operator" });
+				return true;
+			}
+			const previousDefault = { provider: config.defaultProvider, model: config.defaultModel };
+			const next = upsertProvider(config, payload.providerId, payload.provider, {
+				makeDefault: payload.makeDefault,
+				preserveApiKey: payload.preserveApiKey,
+				preserveHeaders: payload.preserveHeaders,
+			});
+			if (!payload.makeDefault) {
+				next.defaultProvider = previousDefault.provider;
+				next.defaultModel = previousDefault.model;
+			}
+			// Renaming the selected model must not leave a dangling selection.
+			const selected = next.providers[next.defaultProvider];
+			if (selected && !selected.models.some((model) => model.id === next.defaultModel)) {
+				next.defaultModel = selected.models[0]?.id ?? "";
+			}
+			await save(next);
+			json(res, 200, safeSettings());
+		} catch (err) {
+			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
+		}
+		return true;
+	}
+
+	// Probe through the server to avoid browser CORS and credential exposure.
+	// A stored key can only be reused from this tenant's own provider; allowing
+	// a platform provider ID here would leak its key to an attacker-controlled URL.
+	if (method === "POST" && url === "/api/settings/providers/probe-models") {
+		const body = (await readBody(req)) as Record<string, unknown>;
+		const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : "";
+		const api = typeof body.api === "string" ? body.api : undefined;
+		let apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+		const providerId = typeof body.providerId === "string" ? body.providerId.trim() : "";
+		if ((!apiKey || apiKey.startsWith("****")) && providerId) {
+			const owned = config.providers[providerId];
+			if (!owned) {
+				json(res, 403, { error: "Stored provider credentials are only available for tenant-owned providers" });
+				return true;
+			}
+			apiKey = owned.apiKey;
+		}
+		try {
+			json(res, 200, await probeProviderModels({ baseUrl, apiKey, api }));
+		} catch (err) {
+			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
+		}
+		return true;
+	}
+
+	// Match model deletion before the broader provider deletion route.
+	if (method === "DELETE" && /^\/api\/settings\/providers\/[^/]+\/models\/[^/]+$/.test(url)) {
+		const rest = url.slice("/api/settings/providers/".length);
+		const [providerPart, modelPart] = rest.split("/models/");
+		const providerId = decodeURIComponent(providerPart);
+		const modelId = decodeURIComponent(modelPart);
+		const owned = config.providers[providerId];
+		if (!owned) {
+			json(res, 404, { error: `Tenant provider ${providerId} not found` });
+			return true;
+		}
+		if (!owned.models.some((model) => model.id === modelId)) {
+			json(res, 404, { error: `Model ${providerId}/${modelId} not found` });
+			return true;
+		}
+		if (config.defaultProvider === providerId && config.defaultModel === modelId) {
+			json(res, 400, { error: "Cannot delete the default model; switch to another model first" });
+			return true;
+		}
+		const models = owned.models.filter((model) => model.id !== modelId);
+		if (models.length === 0) delete config.providers[providerId];
+		else config.providers[providerId] = { ...owned, models };
+		await save(config);
+		json(res, 200, safeSettings());
+		return true;
+	}
+
+	if (method === "DELETE" && url.startsWith("/api/settings/providers/")) {
+		const providerId = decodeURIComponent(url.slice("/api/settings/providers/".length));
+		if (!config.providers[providerId]) {
+			json(res, 404, { error: `Tenant provider ${providerId} not found` });
+			return true;
+		}
+		delete config.providers[providerId];
+		if (config.defaultProvider === providerId) {
+			const platform = ctx.getConfig();
+			const fallback = Object.entries(config.providers)[0];
+			config.defaultProvider = platform.defaultProvider || fallback?.[0] || "";
+			config.defaultModel = platform.defaultModel || fallback?.[1].models[0]?.id || "";
+		}
+		await save(config);
+		json(res, 200, safeSettings());
 		return true;
 	}
 
@@ -226,12 +394,12 @@ export async function handleSettingsRoutes(
 		return true;
 	}
 
-	// --- Memory Settings (L1/L2/L3 memory layer toggles) ---
+	// --- Memory Settings (experiment records / L2 / L3) ---
 	if (method === "PUT" && url === "/api/settings/memory") {
 		const body = (await readBody(req)) as Record<string, unknown>;
-		const keys = ["l1Enabled", "l2Enabled", "l3Enabled"] as const;
+		const keys = ["experimentMemoryEnabled", "l2Enabled", "l3Enabled"] as const;
 		if (keys.every((k) => typeof body[k] !== "boolean")) {
-			json(res, 400, { error: "Provide at least one of l1Enabled / l2Enabled / l3Enabled (boolean)" });
+			json(res, 400, { error: "Provide at least one of experimentMemoryEnabled / l2Enabled / l3Enabled (boolean)" });
 			return true;
 		}
 		for (const k of keys) {
@@ -241,10 +409,10 @@ export async function handleSettingsRoutes(
 			}
 		}
 		// Merge over current values so a partial payload leaves the other
-		// layers untouched. normalizeMemoryConfig backfills defaults.
-		const current = config.memory ?? { l1Enabled: true, l2Enabled: true, l3Enabled: true };
+		// memory domains untouched. normalizeMemoryConfig backfills defaults.
+		const current = config.memory ?? { experimentMemoryEnabled: true, l2Enabled: true, l3Enabled: true };
 		config.memory = {
-			l1Enabled: typeof body.l1Enabled === "boolean" ? body.l1Enabled : current.l1Enabled,
+			experimentMemoryEnabled: typeof body.experimentMemoryEnabled === "boolean" ? body.experimentMemoryEnabled : current.experimentMemoryEnabled,
 			l2Enabled: typeof body.l2Enabled === "boolean" ? body.l2Enabled : current.l2Enabled,
 			l3Enabled: typeof body.l3Enabled === "boolean" ? body.l3Enabled : current.l3Enabled,
 		};

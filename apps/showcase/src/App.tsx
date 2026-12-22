@@ -83,7 +83,7 @@ export function App() {
 
 	const setWorkspaceMode = useCallback((mode: WorkspaceMode) => appStore.setWorkspaceMode(mode), []);
 	const setWorkspaceWidth = useCallback((width: number) => appStore.setWorkspaceWidth(width), []);
-	const noopSearch = useCallback(() => {}, []);
+	const noop = useCallback(() => {}, []);
 	const openPreviewFile = useCallback((minimumWidth: number) => {
 		appStore.setRightPanelTab("preview");
 		appStore.setWorkspaceWidth(Math.max(minimumWidth, appStore.workspaceWidth));
@@ -130,11 +130,10 @@ export function App() {
 			<SessionSidebar
 				collapsed={app.sidebarCollapsed}
 				isDesktopWindow={false}
-				onOpenSearch={noopSearch}
 				onPreviewFile={openPreviewFile}
 			/>
 			<div className="relative h-full min-h-0 min-w-0">
-				<ChatCenter onPreviewFile={openPreviewFile} />
+				<ChatCenter onPreviewFile={openPreviewFile} onOpenPresetPanels={noop} />
 				<ReplayTransport />
 			</div>
 			<WorkspacePanel

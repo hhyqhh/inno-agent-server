@@ -5,7 +5,7 @@
 | 套件 | 命令 | 依赖 | 命名规范 | 适用场景 |
 |---|---|---|---|---|
 | 单元测试 | `npm test` | 无外部依赖（无 PG / 无真实网络） | `*.test.ts` / `*.test.tsx` | 纯逻辑、路由单测、faux-model Durable 行为、前端组件/Store |
-| 集成测试 | `npm run test:integration` | ParadeDB PG17（自动 Docker 或 `INNO_TEST_DATABASE_URL`） | `*.integration.test.ts` | Better Auth、租户隔离、PG Storage/Lease/Fencing、跨 Worker 恢复、L1/L2/L3 持久化 |
+| 集成测试 | `npm run test:integration` | ParadeDB PG17（自动 Docker 或 `INNO_TEST_DATABASE_URL`） | `*.integration.test.ts` | Better Auth、租户隔离、PG Storage/Lease/Fencing、跨 Worker 恢复、实验记录/L2/L3 持久化 |
 
 ## 2. 何时必须补测试
 

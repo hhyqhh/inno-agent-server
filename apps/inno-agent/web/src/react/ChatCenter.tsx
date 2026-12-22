@@ -122,8 +122,6 @@ function rememberWsChoice(mode: WsMode, existingId: string): void {
 
 const SMART_FILE_PREVIEW_WIDTH = 560;
 const SMART_HOVER_OPEN_MS = 250;
-// Keep the copy/time action row below the last message above the composer mask.
-const CONVERSATION_ACTION_ROW_RESERVE = 60;
 
 function pendingUploadsFromRefs(refs: AttachmentRef[]): PendingUpload[] {
 	const seen = new Set<string>();
@@ -582,19 +580,15 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost }: ChatCenterProps
 				+ Number.parseFloat(window.getComputedStyle(attachmentRow).marginBottom || "0")
 			: 0;
 		const composerContent = composer.closest<HTMLElement>(".inno-conversation-composer-content");
-		const overlayBeforeComposerHeight = composerContent
-			? Math.max(0, composerContent.getBoundingClientRect().height - composerHeight)
-			: 0;
+		const overlayHeight = composerContent?.getBoundingClientRect().height ?? composerHeight;
 		const scroll = scrollRef.current;
 		if (scroll) {
-			// Attachments grow from the top of the composer. The center mask only
-			// accounts for half of that row, so add the other half to keep the
-			// conversation body moving up by the attachment's full height. Status
-			// banners and the gap above the composer are also overlaid, so reserve
-			// the whole area before the composer to keep the last message visible.
-			const nextBottomSpace = `${composerHeight / 2 + attachmentHeight / 2 + 12 + CONVERSATION_ACTION_ROW_RESERVE + overlayBeforeComposerHeight}px`;
-			if (scroll.style.getPropertyValue("--inno-conversation-scroll-bottom-space") !== nextBottomSpace) {
-				scroll.style.setProperty("--inno-conversation-scroll-bottom-space", nextBottomSpace);
+			// Reserve the entire composer and any status/todo rows above it. Permission
+			// and question actions live at the end of the scroll content, so partial
+			// clearance would leave their buttons underneath the opaque composer.
+			const nextComposerHeight = `${Math.ceil(overlayHeight)}px`;
+			if (scroll.style.getPropertyValue("--inno-conversation-composer-height") !== nextComposerHeight) {
+				scroll.style.setProperty("--inno-conversation-composer-height", nextComposerHeight);
 				stickToBottomNow();
 			}
 		}
@@ -1172,7 +1166,7 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost }: ChatCenterProps
 		// so "new chat" would be a no-op.
 		if (!isWelcome) actions.push({ action: "new-chat", name: "new", description: t("chat.slashPalette.newChatDesc") });
 		actions.push({ action: "model", name: "model", description: t("chat.slashPalette.modelDesc") });
-		actions.push({ action: "profile", name: "profile", description: t("chat.slashPalette.profileDesc") });
+		actions.push({ action: "experiments", name: "experiments", description: t("chat.slashPalette.experimentsDesc") });
 		actions.push({ action: "jobs", name: "jobs", description: t("chat.slashPalette.jobsDesc") });
 		actions.push({ action: "skills", name: "skills", description: t("chat.slashPalette.skillsDesc") });
 		actions.push({ action: "settings", name: "settings", description: t("chat.slashPalette.settingsDesc") });
@@ -1206,8 +1200,8 @@ export function ChatCenter({ onPreviewFile, desktopHeaderHost }: ChatCenterProps
 					break;
 				// Feature panels became full pages in the new IA — navigate instead
 				// of opening a right-panel tab.
-				case "profile":
-					appStore.setPage("learner");
+				case "experiments":
+					appStore.setPage("experiments");
 					break;
 				case "jobs":
 					appStore.setPage("jobs");

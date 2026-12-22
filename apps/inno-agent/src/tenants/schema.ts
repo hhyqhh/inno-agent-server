@@ -649,6 +649,38 @@ CREATE UNIQUE INDEX IF NOT EXISTS l1_events_tenant_dedupe_uidx
 CREATE INDEX IF NOT EXISTS l1_events_tenant_id_idx
 	ON l1_events (tenant_id, id DESC);
 ` },
+	// Replace learner profiles with a tenant-scoped electronic lab notebook.
+	// Operation responses make durable tool-call replays idempotent. Learner
+	// rows are intentionally discarded as part of the product transition.
+	{ version: 23, name: "experiment_memory", sql: `
+CREATE TABLE IF NOT EXISTS experiment_records (
+	tenant_id text NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
+	id text NOT NULL,
+	status text NOT NULL CHECK (status IN ('planned', 'running', 'completed', 'failed', 'archived')),
+	search_text text NOT NULL,
+	record jsonb NOT NULL,
+	version integer NOT NULL CHECK (version > 0),
+	created_at timestamptz NOT NULL DEFAULT now(),
+	updated_at timestamptz NOT NULL DEFAULT now(),
+	PRIMARY KEY (tenant_id, id)
+);
+
+CREATE INDEX IF NOT EXISTS experiment_records_tenant_updated_idx
+	ON experiment_records (tenant_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS experiment_records_tenant_status_idx
+	ON experiment_records (tenant_id, status, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS experiment_operations (
+	tenant_id text NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
+	operation_id text NOT NULL,
+	record jsonb NOT NULL,
+	created_at timestamptz NOT NULL DEFAULT now(),
+	PRIMARY KEY (tenant_id, operation_id)
+);
+
+DROP TABLE IF EXISTS l1_events;
+DROP TABLE IF EXISTS l1_profiles;
+` },
 ];
 
 /** Every migration's SQL in order, for `auth:migrate --print`. */

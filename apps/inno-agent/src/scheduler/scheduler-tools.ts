@@ -32,14 +32,13 @@ export function createSchedulerTools(
 		name: "create_scheduled_job",
 		label: "Create Scheduled Job",
 		description:
-			"创建一个定时任务。用户说「每天晚上9点提醒我复习」「每天提醒我打卡」或「设置一个每周总结」时调用。check_in_reminder 会在用户当天已完成全部学习计划后自动跳过提醒，学习打卡本身由今日学习任务的成功执行自动完成。cron 表达式示例：'0 21 * * *' 表示每天21:00，'0 9 * * 1' 表示每周一9:00。",
+			"创建一个定时任务。用户说「每天晚上9点提醒我检查实验」「每天提醒我打卡」或「设置一个每周科研总结」时调用。check_in_reminder 会在用户当天已完成全部计划任务后自动跳过提醒。cron 表达式示例：'0 21 * * *' 表示每天21:00，'0 9 * * 1' 表示每周一9:00。",
 		parameters: Type.Object({
 			name: Type.String({ description: "任务名称" }),
 			cron: Type.String({ description: "Cron 表达式，如 '0 21 * * *'" }),
 			taskType: StringEnum([
 				"daily_review",
 				"weekly_summary",
-				"learner_profile_reflection",
 				"spaced_review",
 				"check_in_reminder",
 				"push_reminder",
@@ -202,7 +201,7 @@ export function createSchedulerTools(
 		name: "run_scheduled_job",
 		label: "Run Scheduled Job",
 		description:
-			"立即执行一个定时任务。当用户说「执行那个复习任务」或「现在就运行每日总结」时调用。执行 job 中定义的 prompt 并返回结果。",
+			"立即执行一个定时任务。当用户说「执行那个实验复盘任务」或「现在就运行每日总结」时调用。执行 job 中定义的 prompt 并返回结果。",
 		parameters: Type.Object({
 			id: Type.String({ description: "要执行的任务 ID" }),
 		}),

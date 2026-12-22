@@ -69,13 +69,13 @@
 		"describeHint": "生成后仍可自由调整所有配置",
 		"describeShortcut": "⌘ / Ctrl + Enter 生成",
 		"starterHeading": "试试这些示例",
-		"starterLesson": "备课与教案编写，生成教学目标、课堂活动和分层练习",
+		"starterLesson": "规划包含假设、对照与结构化记录的化学实验",
 		"starterPaper": "论文精读与写作辅助，整理文献引用并批注修改文档",
-		"starterCoding": "技术学习与项目实践，拆解需求、复习错题并沉淀笔记",
+		"starterCoding": "使用 RDKit 分析分子结构与反应数据并沉淀可复现笔记",
 		"generatingDetail": "正在解析任务目标，并从技能库匹配最合适的技能…",
 		"reviewBannerTitle": "已根据你的描述生成配置草稿",
 		"reviewBannerBody": "推荐技能已自动勾选或标注，你可以自由增删后再创建。",
-		"namePlaceholder": "例如：五年级数学备课",
+		"namePlaceholder": "例如：绿色酯化反应研究",
 		"purposePlaceholder": "简述目标、风格要求或常用资料范围…",
 		"optional": "选填",
 		"purposeHint": "帮助 Agent 理解工作区背景",
@@ -202,9 +202,9 @@
 		"tabs": {
 			"notebook": "笔记本",
 			"preview": "预览",
-			"profile": "学习者画像",
 			"skills": "技能",
-			"jobs": "定时任务"
+			"jobs": "定时任务",
+			"experiments": "实验记录"
 		},
 		"panelTitle": "工作区文件",
 		"fileCount": "{{count}} 个文件",
@@ -324,7 +324,7 @@
 		"workbench": "工作台",
 		"notebook": "笔记本",
 		"skills": "技能仓库",
-		"learner": "学习者画像",
+		"experiments": "实验记录",
 		"jobs": "任务",
 		"workspaces": "工作区",
 		"theme": "主题",
@@ -693,185 +693,65 @@
 		"distributeColumns": "平均分布列",
 		"autoFitContents": "适应内容"
 	},
-	"profile": {
-		"title": "学习者画像",
-		"windowTitle": "学习者画像",
-		"recentRecords": "最近记录",
-		"recentRecordsDialog": {
-			"title": "最近记录",
-			"subtitle": "共 {{count}} 条自动沉淀的学习事件",
-			"empty": "暂无最近记录"
-		},
-		"tabs": {
-			"today": "今日学习",
-			"profile": "知识与画像"
-		},
+	"experiments": {
+		"title": "实验记录",
+		"subtitle": "租户隔离的科研实验记录与可追溯元数据",
+		"new": "新建实验",
+		"refresh": "刷新实验记录",
+		"search": "搜索",
+		"searchPlaceholder": "搜索标题、目标、结果或标签…",
+		"filterStatus": "按状态筛选",
+		"allStatuses": "全部状态",
+		"version": "v{{version}}",
+		"updated": "更新于 {{date}}",
+		"selectPrompt": "选择一条实验记录以查看完整内容。",
+		"emptyTitle": "暂无实验记录",
+		"emptyDescription": "手动创建记录，或让科研智能体从对话中沉淀实验。",
+		"deleteConfirm": "确定删除实验「{{title}}」吗？此操作无法撤销。",
 		"kpi": {
-			"avgProficiency": "平均熟练度",
-			"avgProficiencyHint": "所有已追踪概念的平均熟练度；单项达到 80% 计为已掌握。",
-			"masteredCount": "已掌握 {{mastered}}/{{total}} 概念",
-			"dueReview": "今日待复习",
-			"dueReviewSub": "建议优先巩固",
-			"dueReviewEmpty": "暂无到期概念",
-			"openPitfalls": "待修复易错点",
-			"openPitfallsSub": "需针对性练习",
-			"openPitfallsEmpty": "状态良好",
-			"activeGoals": "进行中目标",
-			"totalGoals": "共 {{total}} 个目标",
-			"noGoalsSub": "点击右上角新建目标"
+			"all": "当前实验",
+			"running": "进行中",
+			"completed": "已完成",
+			"failed": "失败"
 		},
-		"actions": {
-			"startReview": "开始复习",
-			"reviewShort": "去复习",
-			"startRepair": "去纠正"
+		"status": {
+			"planned": "已计划",
+			"running": "进行中",
+			"completed": "已完成",
+			"failed": "失败",
+			"archived": "已归档"
 		},
-		"resetPanelOrder": "恢复默认排序",
-		"resizePanel": "调整{{name}}面板的高度",
-		"subtitle": "由对话与学习事件自动累积，可手动编辑",
-		"refresh": "刷新",
-		"empty": "暂无画像数据，继续与 Agent 对话吧。",
-		"version": "版本 {{version}} · {{updated}}",
-		"sections": {
-			"summary": "概览",
-			"goals": "学习目标",
-			"knowledge": "知识状态",
-			"misconceptions": "误解记录",
-			"preferences": "学习偏好"
+		"referenceKinds": {
+			"doi": "DOI",
+			"pubchem": "PubChem",
+			"url": "链接",
+			"file": "文件",
+			"session": "会话"
 		},
-		"overview": {
-			"overallMastery": "平均熟练度",
-			"byDomain": "按领域分布",
-			"viewAll": "清除筛选",
-			"todayFocus": "今日待复习",
-			"focusCount": "{{count}} 项",
-			"focusEmpty": "状态不错，今天没有到期的复习概念。",
-			"reviewTag": "复习",
-			"pitfallTag": "易错",
-			"activeGoalsInline": "正在推进 {{count}} 个目标",
-			"masteredInline": "已掌握 {{mastered}}/{{total}} 个概念",
-			"noDomainData": "随着对话和练习的积累，这里会自动呈现各领域的掌握分布。"
-		},
-		"summary": {
-			"placeholder": "Agent 对学习者的整体认知摘要…",
-			"empty": "暂未生成学习简介，点击右上角「编辑」补充，或在对话中让 AI 自动沉淀。",
-			"emptyCompact": "暂未生成学习简介，可基于当前学习记录让 AI 自动总结。",
-			"generateAction": "AI 一键生成",
-			"regenerate": "重新生成",
-			"generating": "生成中…",
-			"manualEdit": "手动填写",
-			"activeGoals": "活跃目标",
-			"concepts": "已追踪概念",
-			"dueReviews": "待复习概念",
-			"openMisconceptions": "未解决的误解"
-		},
-		"goals": {
-			"addNew": "+ 新增目标",
-			"newTitle": "新建学习目标",
-			"editTitle": "编辑学习目标",
-			"moreActions": "更多操作",
-			"pause": "暂停目标",
-			"resume": "恢复进行中",
-			"newSubtitle": "写下想攻克的方向，AI 会在对话中持续帮你推进",
-			"newGoalDefault": "新目标",
-			"addFailed": "新增失败：{{message}}",
-			"nameLabel": "想学什么？",
-			"namePlaceholder": "例如：掌握 Rust 所有权",
-			"empty": "暂无学习目标。点击上方按钮添加一个。",
-			"emptyActive": "当前没有进行中的目标。",
-			"filterActive": "进行中",
-			"filterAll": "全部",
+		"form": {
+			"newTitle": "新建实验记录",
+			"editTitle": "编辑实验记录",
 			"title": "标题",
-			"type": "类型",
-			"priority": "优先级",
-			"priorityLevels": {
-				"high": "重点攻克",
-				"medium": "常规推进",
-				"low": "顺手了解"
-			},
-			"priorityBadge": "重点",
 			"status": "状态",
-			"successCriteria": "成功标准",
-			"successCriteriaHint": "（每行一条，可选）",
-			"successCriteriaPlaceholder": "每行一条…",
-			"generating": "生成中…",
-			"aiAssist": "AI 辅助生成",
-			"markComplete": "标记为已完成",
-			"markActive": "恢复为进行中",
-			"typeOptions": {
-				"skill": "技能",
-				"concept": "概念",
-				"project": "项目",
-				"exam": "考试",
-				"habit": "习惯"
-			},
-			"statusOptions": {
-				"active": "进行中",
-				"paused": "已暂停",
-				"completed": "已完成",
-				"archived": "已归档"
-			}
-		},
-		"knowledge": {
-			"empty": "暂未追踪任何概念。",
-			"emptyFiltered": "当前筛选条件下暂无概念。",
-			"searchPlaceholder": "搜索概念…",
-			"filterAll": "全部",
-			"filterDue": "该复习了",
-			"filterWeak": "薄弱项",
-			"concept": "概念",
-			"domain": "领域",
-			"mastery": "掌握度",
-			"selfAssess": "自评熟练度",
-			"levels": {
-				"beginner": "刚接触",
-				"familiar": "理解概念",
-				"proficient": "能独立用",
-				"mastered": "融会贯通"
-			},
-			"due": "复习到期",
-			"dueNow": "该复习了",
-			"diagnosis": "诊断",
-			"noDiagnosis": "暂无诊断记录，可点击右上角「编辑诊断与建议」补充。",
-			"diagnosisPlaceholder": "对当前掌握程度的诊断…",
-			"nextActions": "下一步动作",
-			"nextActionsPlaceholder": "每行一条…",
-			"editNotes": "编辑诊断与建议",
-			"showMore": "展开其余 {{count}} 项",
-			"collapse": "收起",
-			"masteryState": {
-				"mastered": "已掌握",
-				"consolidating": "巩固中",
-				"needsReview": "待复习"
-			}
-		},
-		"misconceptions": {
-			"empty": "暂未发现误解，太棒了。",
-			"openCount": "{{count}} 个待纠正",
-			"allResolved": "已全部纠正",
-			"filterOpen": "待处理",
-			"filterAll": "全部",
-			"description": "描述",
-			"severity": "严重度",
-			"status": "状态",
-			"repair": "修复策略",
-			"statusOptions": {
-				"active": "存在",
-				"repairing": "修复中",
-				"resolved": "已解决",
-				"stale": "失效"
-			}
-		},
-		"preferences": {
-			"explanationStyle": "讲解风格",
-			"practiceStyle": "练习方式",
-			"feedbackTone": "反馈语气",
-			"avoid": "应避免",
-			"addPlaceholder": "回车添加…"
+			"objective": "实验目标",
+			"hypothesis": "研究假设",
+			"protocol": "实验步骤",
+			"conditions": "实验条件",
+			"observations": "原始观察",
+			"results": "实验结果",
+			"conclusion": "结论",
+			"tags": "标签",
+			"references": "参考与溯源",
+			"conditionsPlaceholder": "每行一条：名称 | 数值 | 单位\n温度 | 25 | °C",
+			"tagsPlaceholder": "使用逗号分隔，例如：催化、酯化",
+			"referencesPlaceholder": "每行一条：类型 | 值 | 标签（可选）\ndoi | 10.1021/example | 参考文献",
+			"invalidConditions": "每条实验条件须使用：名称 | 数值 | 单位（可选）。",
+			"invalidReferences": "每条参考须使用受支持的类型和值：类型 | 值 | 标签（可选）。"
 		}
 	},
 	"jobs": {
 		"title": "定时任务",
-		"subtitle": "自动复习、推送提醒等周期任务",
+		"subtitle": "科研自动复盘、实验提醒等周期任务",
 		"searchPlaceholder": "搜索定时任务…",
 		"searchLabel": "搜索定时任务",
 		"scheduleTab": "任务安排",
@@ -879,7 +759,7 @@
 		"emptyFiltered": "没有符合条件的定时任务",
 		"filters": {
 			"all": "全部",
-			"learning": "学习打卡",
+			"learning": "科研打卡",
 			"reminder": "提醒推送",
 			"paused": "已暂停"
 		},
@@ -911,12 +791,12 @@
 			"copyOutput": "复制内容"
 		},
 		"checkIn": {
-			"title": "今日学习打卡",
-			"cardTitle": "学习打卡",
-			"subtitle": "完成今日计划中的学习任务后自动打卡",
+			"title": "今日科研打卡",
+			"cardTitle": "科研打卡",
+			"subtitle": "完成今日计划中的科研任务后自动打卡",
 			"progress": "今日完成 {{completed}}/{{total}} 个计划时段",
-			"noTasks": "今日暂无必做学习任务",
-			"autoCompleted": "今日学习打卡已完成！",
+			"noTasks": "今日暂无必做科研任务",
+			"autoCompleted": "今日科研打卡已完成！",
 			"rangeLabel": "时间范围",
 			"modeLabel": "统计维度",
 			"range7d": "7 天",
@@ -950,8 +830,8 @@
 			"notCheckedIn": "未打卡",
 			"todayCompleted": "已完成今日打卡",
 			"dateWithToday": "{{date}}（{{today}}）",
-			"historyCompleted": "当日已完成学习打卡",
-			"historyEmpty": "当日无学习任务执行记录",
+			"historyCompleted": "当日已完成科研打卡",
+			"historyEmpty": "当日无科研任务执行记录",
 			"times": "{{count}} 次",
 			"executionTimes": "{{date}} · {{count}} 次执行",
 			"monthLabel": "{{month}} 月",
@@ -984,7 +864,7 @@
 			"newTitle": "新建定时任务",
 			"editTitle": "编辑定时任务",
 			"name": "任务名称",
-			"namePlaceholder": "例如：每日复习",
+			"namePlaceholder": "例如：每日实验复盘",
 			"taskType": "任务类型",
 			"prompt": "执行提示词",
 			"promptPlaceholder": "Agent 在该任务触发时执行的指令…",
@@ -1002,8 +882,8 @@
 			"advanced": "高级 (Cron)",
 			"preview": "下次约：{{time}}",
 			"quickPresets": "常用预设",
-			"checkInTaskHint": "该类型计入每日学习打卡，完成后自动记录打卡进度。",
-			"reminderTaskHint": "该类型仅用于提醒推送，不计入每日学习打卡。",
+			"checkInTaskHint": "该类型计入每日科研打卡，完成后自动记录进度。",
+			"reminderTaskHint": "该类型仅用于提醒推送，不计入每日科研打卡。",
 			"workspace": "执行工作区",
 			"defaultWorkspace": "跟随当前 / 默认工作区",
 			"missingWorkspaceError": "原绑定工作区已不存在，请重新选择工作区后再保存。",
@@ -1011,24 +891,24 @@
 		},
 		"presets": {
 			"dailyReview": {
-				"label": "每日学习复习",
-				"name": "每日学习复习",
-				"prompt": "汇总昨日笔记中的核心概念，生成 5 道自测题。"
+				"label": "每日实验复盘",
+				"name": "每日实验复盘",
+				"prompt": "汇总今日实验记录中的条件、观察与结果，标记需要补充的原始数据，并生成明日实验建议。"
 			},
 			"graphifyUpdate": {
-				"label": "知识图谱更新",
-				"name": "知识图谱增量更新",
-				"prompt": "扫描今日新增文档与对话沉淀，增量更新知识图谱节点与关联。"
+				"label": "研究图谱更新",
+				"name": "研究知识图谱增量更新",
+				"prompt": "扫描今日新增实验文档与研究对话，增量更新化合物、反应、文献和实验之间的知识关联。"
 			},
 			"weeklySummary": {
-				"label": "每周复盘周报",
-				"name": "每周学习复盘周报",
-				"prompt": "总结本周学习进展、攻克难点与下周建议。"
+				"label": "每周研究周报",
+				"name": "每周研究复盘周报",
+				"prompt": "总结本周实验进展、关键结果、失败原因与下周研究计划，引用对应实验记录与 DOI。"
 			},
 			"checkInReminder": {
-				"label": "未打卡提醒",
-				"name": "晚间未打卡提醒",
-				"prompt": "检查今日学习打卡状态，若未完成则发送温和提醒。"
+				"label": "实验记录提醒",
+				"name": "晚间实验记录提醒",
+				"prompt": "检查今日实验是否已记录条件、原始观察与结果；若有缺项，发送补充记录提醒。"
 			}
 		},
 		"frequency": {
@@ -1049,12 +929,11 @@
 			"6": "周六"
 		},
 		"taskTypes": {
-			"daily_review": "每日复盘",
-			"weekly_summary": "每周总结",
+			"daily_review": "每日实验复盘",
+			"weekly_summary": "每周研究总结",
 			"graphify_update": "图谱更新",
-			"learner_profile_reflection": "画像反思",
-			"spaced_review": "间隔复习",
-			"check_in_reminder": "打卡提醒",
+			"spaced_review": "文献研读",
+			"check_in_reminder": "科研打卡提醒",
 			"push_reminder": "推送提醒",
 			"custom_prompt": "自定义提示"
 		},
@@ -1217,11 +1096,6 @@
 		"providers": "服务提供方",
 		"newProvider": "新增提供方",
 		"memorySection": "记忆分层",
-		"l1": {
-			"title": "学习者画像 (L1)",
-			"onDesc": "已开启：每轮注入学习者画像，并允许工具更新画像以实现个性化教学。",
-			"offDesc": "已关闭：不再将学习者画像注入提示，工具也不会更新画像。"
-		},
 		"l2": {
 			"title": "知识库 (L2)",
 			"onDesc": "已开启：允许归档资料到 Wiki 知识库并进行检索。",
@@ -1229,7 +1103,7 @@
 		},
 		"memory": {
 			"title": "跨对话记忆 (L3)",
-			"onDesc": "已开启：可通过 SQLite 检索历史对话内容，自动召回相关上下文。",
+			"onDesc": "已开启：可检索历史对话内容，自动召回相关上下文。",
 			"offDesc": "已关闭：仅基于当前工作区内容与当前对话上下文进行回复。"
 		},
 		"github": {
@@ -1762,10 +1636,15 @@
 			"template": "沙箱模板",
 			"restartNote": "修改对之后新打开的会话生效；已打开的会话关闭后再用时才会使用新设置。",
 			"saved": "已保存"
+		},
+		"experiments": {
+			"title": "实验记录记忆",
+			"onDesc": "开启：智能体可创建和更新租户隔离的实验记录，并在对话中召回有限摘要。",
+			"offDesc": "关闭：实验记录不会注入提示词，实验记录工具也会停用。"
 		}
 	},
 	"chat": {
-		"welcomePlaceholder": "有什么想学习或实践的?发送消息开始…",
+		"welcomePlaceholder": "询问化合物、论文或实验问题，开始研究…",
 		"btwBroughtIn": {
 			"badge": "已从随便问问带入",
 			"question": "提问",
@@ -1797,10 +1676,10 @@
 			"newChatDesc": "开始新会话",
 			"modelDesc": "切换模型",
 			"empty": "没有匹配 \"/{{query}}\" 的命令",
-			"profileDesc": "查看学习者画像",
 			"jobsDesc": "查看定时任务",
 			"skillsDesc": "管理技能",
-			"settingsDesc": "打开设置"
+			"settingsDesc": "打开设置",
+			"experimentsDesc": "查看实验记录"
 		},
 		"loadingSession": "正在加载会话…",
 		"workspaceSwitchExistingOnly": "会话标题栏仅支持切换已有工作区",
@@ -1872,7 +1751,7 @@
 					"modify": "修改",
 					"command": "运行校验",
 					"diagnostics": "检查诊断",
-					"record": "记录学习",
+					"record": "记录研究",
 					"plan": "整理计划",
 					"collab": "协作分派",
 					"external": "调用服务",
@@ -1898,7 +1777,7 @@
 					"modify": "修改文件",
 					"command": "运行命令",
 					"diagnostics": "检查诊断",
-					"record": "记录学习进展",
+					"record": "记录研究进展",
 					"plan": "整理计划",
 					"collab": "协作分派",
 					"external": "调用外部服务",

@@ -270,7 +270,7 @@ inno-app-shell {
 }
 
 /* Keep the Electron desktop sidebar & hover preview in one unified neutral light
-   palette across every page (chat, notebook, skills, learner, jobs). */
+   palette across every page (chat, notebook, skills, experiments, jobs). */
 :root:not([data-theme="dark"]) .app-layout--desktop .inno-desktop-sidebar,
 :root:not([data-theme="dark"]) .app-layout--desktop .inno-desktop-chat-history {
 	--inno-sidebar-bg: #f8fafd;
@@ -1091,19 +1091,6 @@ inno-app-shell {
 .inno-workspace-panel-header,
 .inno-feature-header {
 	transition: padding-left 220ms cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-/* Dense placement keeps the columns independently stacked while sortable
-   cards stay in one list. Count the placeholder during a drag. */
-@media (min-width: 64rem) {
-	.inno-learner-grid > :nth-child(odd of :not([data-dnd-dragging])) {
-		grid-column-start: 1;
-	}
-
-	.inno-learner-grid > :nth-child(even of :not([data-dnd-dragging])),
-	.inno-learner-grid > :nth-last-child(1 of :not([data-dnd-dragging])) {
-		grid-column-start: 2;
-	}
 }
 
 /* Electron's macOS window uses a hidden title bar so the application surface

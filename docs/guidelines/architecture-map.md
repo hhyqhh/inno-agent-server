@@ -6,10 +6,10 @@
 
 ## 1. 设计理念与运行时定位
 
-Inno Agent 是一个基于 `pi-durable` 构建的**个人学习型 Agent**：
+Inno Agent 是一个基于 `pi-durable` 构建的**多租户化学科研 Agent**：
 
-- **分层记忆，而非扁平聊天摘要**：L1 学习者画像、L2 结构化知识库（Wiki）、L3 跨会话召回各自独立演进，边界由系统提示词与 PostgreSQL / 对象存储结构共同约束。
-- **持久知识走工具落库**：值得保留的知识通过工具写入 L1/L2，而不是只停留在对话回复中。
+- **科研记录与分层记忆**：实验记录保存目标、假设、步骤、结构化条件、原始观察、结果、结论和参考溯源；L2 结构化知识库（Wiki）与 L3 跨会话召回独立演进，边界由系统提示词与 PostgreSQL / 对象存储结构共同约束。
+- **持久知识走工具落库**：实验与值得保留的研究知识通过工具写入实验记录和 L2，而不是只停留在对话回复中。
 - **单一运行时 & 不改 SDK 内核**：全仓库仅有 `pi-durable` 一套 Agent 运行时（旧版 `pi-coding-agent` 与 JSONL 历史已移除）；所有业务能力通过工具注册与扩展钩子实现。
 
 ---
@@ -54,7 +54,7 @@ Inno Agent 是一个基于 `pi-durable` 构建的**个人学习型 Agent**：
 1. **PostgreSQL（ParadeDB PG17，含 `vector`、`pg_trgm`、`pg_search`）**：
    - Better Auth 认证表 + 租户表（`tenants`、`resource_ownership`、`tenant_configs`、`tenant_state`）。
    - Durable 会话与运行时状态（`ds_*`、`durable_sessions`、`recovery_records`、`stream_turns`、`stream_events`）。
-   - 三层记忆（`l1_profiles`、`l1_events`、`l2_files`、`l2_manifest`、`l2_objects`、`l2_pages`、`l3_chunks`、`l3_index_state`）。
+   - 科研记忆（`experiment_records`、`experiment_operations`、`l2_files`、`l2_manifest`、`l2_objects`、`l2_pages`、`l3_chunks`、`l3_index_state`）。
    - 定时任务与打卡（`tenant_jobs`、`tenant_job_runs`、`tenant_checkins`、`tenant_checkin_occurrences`、`job_run_claims`）。
    - 工作区与技能元数据（`tenant_workspaces`、`session_workspaces`、`workspace_files`、`skill_catalog`、`tenant_skills`、`sandbox_leases`、`worker_registry`）。
 2. **对象存储（`src/object-store/`，生产 S3/OSS，本地 MinIO 或 `fs`）**：
@@ -99,9 +99,9 @@ Inno Agent 是一个基于 `pi-durable` 构建的**个人学习型 Agent**：
 2. **Worker 本地执行（过渡模式，`INNO_EXEC_BACKEND=local`）**：未启用远程沙箱时，绑定 `LocalExecManager`（`local-exec-manager.ts`），在当前 Worker 宿主机对应的会话工作区目录下执行 `bash` 与文件操作，支持并发上限（`INNO_EXEC_LOCAL_MAX_CONCURRENT`）及 `WorkspaceReplica` 前拉后推同步，无交互式 PTY。
 3. **默认仅文件环境**：上述两者均未开启时，使用 `WorkspaceFileEnv`（`durable-env.ts`），仅开放工作区内的 `read`/`write`/`edit`（带 `O_NOFOLLOW` 与 `realpath`/`ino` 防 symlink 逃逸），shell 与删除/重命名默认关闭。
 
-### 4.4 三层记忆系统（`src/memory/`）
+### 4.4 科研实验记录与记忆系统（`src/memory/`）
 
-- **L1 学习者画像（`src/memory/learner/`）**：基于 `L1Backend` 接口，生产使用 `PgL1Backend`（`l1_profiles` + `l1_events`，事务加行锁 + `dedupe_key` 幂等）；每轮异步注入上下文，提供 7 个可重放工具与 `/api/learner/*` 接口。
+- **实验记录（`src/memory/experiments/`）**：基于 `ExperimentBackend` 接口，生产使用 `PgExperimentBackend`（`experiment_records` + `experiment_operations`），所有读写绑定 `tenantId`。记录采用乐观版本控制，Durable 工具按 session/toolCall 操作 ID 幂等；支持完整 CRUD、状态/关键词检索、有限摘要注入及 `/api/experiments/*` 接口。
 - **L2 结构化 Wiki（`src/memory/l2/`）**：基于 `L2Backend` 接口，生产使用 `PgL2Backend`（文本落 `l2_files`/`l2_manifest`，原始二进制落对象存储 + `l2_objects`，检索经 ParadeDB BM25 + `segmentForFts` 中文二元分词）；含知识图谱（`graphology` + Louvain 社区发现）与文档解析（`@llamaindex/liteparse`）。Durable 归档走确定性流程，不触发嵌套 LLM 调用。
 - **L3 跨会话召回（`src/memory/l3/`）**：基于 `L3Backend` 接口，生产使用 `PgL3Backend`（`l3_chunks` + `l3_index_state`，ParadeDB BM25）；按 entry revision 增量建索引，支持显式 `l3_recall` 工具及阈值触发的自动模型输入注入（不写入历史记录）。
 
@@ -113,7 +113,7 @@ Inno Agent 是一个基于 `pi-durable` 构建的**个人学习型 Agent**：
 
 ### 4.6 定时任务、打卡与 IM 通道（`src/scheduler/`、`src/checkins/`、`src/channels/`）
 
-- **Scheduler & Check-ins**：`TenantCronScheduler` 通过带心跳的 `job_run_claims` 租约防止多 Worker 重复执行同一时间片；每次自动/手动运行均创建独立 Durable 会话；纯提醒任务以 `notifyOnly` 写入通知并推送通道；`src/checkins/` 从学习任务派生当日打卡视图与历史记录（`GET /api/checkins/today`、`GET /api/checkins/history`）。
+- **Scheduler & Check-ins**：`TenantCronScheduler` 通过带心跳的 `job_run_claims` 租约防止多 Worker 重复执行同一时间片；每次自动/手动运行均创建独立 Durable 会话；纯提醒任务以 `notifyOnly` 写入通知并推送通道；`src/checkins/` 从科研任务派生当日完成视图与历史记录（`GET /api/checkins/today`、`GET /api/checkins/history`）。
 - **Channels**：支持飞书原生 SDK（`feishu/`）、微信 iLink（`wechat/ilink-client.ts`）及 QQ/微信 Sidecar 桥接模式（`bridge/`）。`TenantChannelManager` 按租户懒加载通道与账本（落 `tenant_state`）；bridge 回调通过 PostgreSQL 归属声明反查租户，不信任请求体中的身份字段。
 
 ### 4.7 HTTP 服务与核心接口（`src/server.ts`、`src/server/`）
@@ -129,7 +129,7 @@ Inno Agent 是一个基于 `pi-durable` 构建的**个人学习型 Agent**：
 | `/api/sessions[/:id/*]` | 会话 CRUD、模型切换、归档、标题生成、编辑分叉、上下文用量、Markdown 导出 |
 | `/api/btw/ask`、`/api/btw/bring-back` | 「顺便问问」无状态侧问与结果回写 |
 | `/api/wiki/*` | L2 Wiki 读写、图谱与统计 |
-| `/api/learner/profile/*` | L1 学习者画像、目标、知识状态与误区 CRUD |
+| `/api/experiments[/:id]` | 实验记录检索、创建、读取、版本化更新与删除 |
 | `/api/workspaces[/:id]`、`/api/workspace/*` | 工作区管理、文件读写、活动聚合（`/api/workspace/activity`）、上传/下载（支持 S3 presigned 直传） |
 | `/api/skills[/:name/*]` | 技能列表、启停、租户上传/编辑/删除 |
 | `/api/presets[/:id/open]` | 预设列表与一键打开 |
@@ -152,7 +152,7 @@ Inno Agent 是一个基于 `pi-durable` 构建的**个人学习型 Agent**：
 
 ## 6. 配置与部署（`config.json`、`deploy/`）
 
-- **配置合并**：`config.json` 由运维只读托管，保存部署参数与平台级 Provider / API Key / Tavily / Bridge / ContentHub 目录；租户个人选择存在 PostgreSQL `tenant_configs` 中，运行时经 `mergeTenantConfig`（`tenants/config.ts`）合并。所有配置读写与默认值补全集中在 `apps/inno-agent/src/config.ts`。
+- **配置合并**：`config.json` 由运维只读托管，保存部署参数与平台级 Provider / API Key / Tavily / Bridge / ContentHub 目录；租户自有 Provider 凭据、模型和个人选择存在 PostgreSQL `tenant_configs` 中，运行时经 `mergeTenantConfig`（`tenants/config.ts`）合并，平台 Provider ID 不可被租户覆盖。所有配置读写与默认值补全集中在 `apps/inno-agent/src/config.ts`。
 - **生产部署（`deploy/`）**：
   - `Dockerfile.frontend`：构建 Vite 静态产物并由 Nginx 提供服务，反向代理 `/api` 与 `/health`（关闭缓冲、长超时、200m 上传上限）。
   - `Dockerfile.backend`：基于 `node:22-bookworm` 多阶段构建，仅含后端 `dist/`、`scripts/` 与运行时依赖（含 `python3` 用于 PPTX 转换）。

@@ -8,7 +8,7 @@
 
 [English](./README.md) | **简体中文**
 
-原项目的个人学习目标、分层记忆设计、桌面应用、技术报告和截图，请访问 **[Inno Agent 原项目](https://github.com/hhyqhh/inno-agent)**。本仓库聚焦服务端运行时，不再重复这些背景介绍。
+原项目的个人学习目标、桌面应用、技术报告和截图，请访问 **[Inno Agent 原项目](https://github.com/hhyqhh/inno-agent)**。本服务端版本现聚焦租户隔离的化学科研、实验记录与可复核的研究溯源。
 
 多用户架构、真实服务验收结果和生产边界见[多用户 Durable 指南](./docs/MULTI_USER_DURABLE.md)。
 
@@ -27,7 +27,11 @@
 
 - 👥 **多用户 Durable 服务**——Better Auth + PostgreSQL personal tenant、独立会话并发、租户级凭证与存储、崩溃恢复、SSE 回放和可选分片 worker 路由（支持动态副本）。
 
-- 🧠 **两层记忆**
+- 🧪 **化学科研工具**
+  - **实验记录**——租户隔离的电子实验记录，包含结构化条件、原始观察、结果、参考溯源、乐观版本与可重放工具。
+  - **PubChem + RDKit**——化合物元数据查询、SMILES 校验与规范化、InChI/InChIKey、分子描述符和可选 SVG 结构图。
+  - **Crossref 文献元数据**——主题与 DOI 检索，提供可核验的题录引用。
+- 🧠 **科研记忆**
   - **L2 原生 wiki**——人类可读、agent 可查询的页面,混合检索(词法 BM25 + 知识图谱),LLM 辅助摘要,支持 PDF/Office/图片摄入。
   - **L3 会话检索**——会话历史索引进 SQLite(FTS5),按相关性阈值门控的跨对话召回。
 - ⏰ **主动调度器**——自然语言创建 cron 任务,可从 agent、UI 或守护进程触发。
@@ -90,7 +94,7 @@ npm run auth:migrate --workspace inno-agent
 npm run server -- --home ./runtime --workspace ./workspace --port 3000
 ```
 
-Provider 目录由部署方在 `config.json` 中统一种子，账号只能在 Settings 中选择默认模型（provider 凭据、搜索 key、渠道端点均为服务端托管字段）。该模式面向受控部署，不代表公网账号安全或生产容量已经验收。完整边界见[认证与租户隔离](./docs/AUTHENTICATION.md)和[多用户 Durable 指南](./docs/MULTI_USER_DURABLE.md)。
+部署方可在 `config.json` 中提供共享 Provider 目录；账号既能选择共享模型，也能在 Settings 中添加自己的 Provider。用户自有 Base URL、API Key、Header 和模型列表按租户存于 PostgreSQL，接口只返回掩码，平台 Provider 保持只读；搜索 key 与渠道端点仍由服务端托管。该模式面向受控部署，不代表公网账号安全或生产容量已经验收。完整边界见[认证与租户隔离](./docs/AUTHENTICATION.md)和[多用户 Durable 指南](./docs/MULTI_USER_DURABLE.md)。
 
 ## 配置
 
@@ -106,7 +110,7 @@ Provider 目录由部署方在 `config.json` 中统一种子，账号只能在 S
 }
 ```
 
-`config.json` 是所有平台配置的唯一事实源：部署字段、固定默认模型、服务端托管目录（providers/apiKey、渠道端点与凭据、Tavily、内容中心）都在此声明。每个供应商声明 `baseUrl`、`api`(`openai-completions` 或 `anthropic-messages`)、`apiKey` 和 `models[]` 列表。运维将该文件注入容器；租户不可写——用户级默认值（memory、smartInput、UI 主题、scheduler 时区=Asia/Shanghai）硬编码在代码里，按租户在 `tenant_configs` 覆盖。此文件是服务端托管的模型目录——租户无法通过 API 或 UI 修改 provider，其默认模型选择按租户存于 PostgreSQL。
+`config.json` 是所有平台配置的唯一事实源：部署字段、固定默认模型、服务端托管目录（平台 providers/apiKey、渠道端点与凭据、Tavily、内容中心）都在此声明。每个平台供应商声明 `baseUrl`、`api`(`openai-completions`、`openai-responses` 或 `anthropic-messages`)、`apiKey` 和 `models[]` 列表，运维将该文件注入容器，租户不能修改这些平台条目。用户也可以在 Settings 添加同协议的自有 Provider；这些凭据、模型和个人默认选择按租户存于 PostgreSQL `tenant_configs`，不会写回 `config.json`。用户级默认值（memory、smartInput、UI 主题、scheduler 时区=Asia/Shanghai）同样按租户覆盖，每个会话保留创建时选择的模型，直到用户主动切换。
 
 ### 运行时路径
 
@@ -189,6 +193,7 @@ npm run server
 
 ## 使用案例与文档
 
+- [化学科研能力设计](./docs/CHEMISTRY_RESEARCH.md)——实验记录模型、PubChem/RDKit/Crossref 工具、技能、迁移与安全边界。
 - [多用户 Durable 架构与验收](./docs/MULTI_USER_DURABLE.md)——重构目标、租户边界、恢复语义、真实服务验收和生产缺口。
 - [Durable 运行时契约](./docs/DURABLE_RUNTIME.md)——存储、重放、工具、调度和频道实现细节。
 - [认证与租户隔离](./docs/AUTHENTICATION.md)——Better Auth 配置和账号安全边界。

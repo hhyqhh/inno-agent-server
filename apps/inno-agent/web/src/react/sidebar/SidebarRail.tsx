@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import {
 	Folder,
 	Home,
+	FlaskConical,
 	MessageSquareText,
 	NotebookText,
 	WandSparkles,
@@ -135,6 +136,7 @@ export function SidebarRail({
 				</div>
 				{([
 					["notebook", t("nav.notebook"), <NotebookText size={17} strokeWidth={1.85} />],
+					["experiments", t("nav.experiments"), <FlaskConical size={17} strokeWidth={1.85} />],
 					["skills", t("nav.skills"), <WandSparkles size={17} strokeWidth={1.85} />],
 				] as const).map(([destination, label, icon]) => (
 					<Tooltip

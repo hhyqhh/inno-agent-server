@@ -25,6 +25,7 @@ import {
 	WandSparkles,
 	MessageSquare,
 	NotebookText,
+	FlaskConical,
 } from "lucide-react";
 import { appStore, type AppPage } from "../stores/app-store.js";
 import { CHAT_ONLY_BP, DESKTOP_SIDEBAR_MIN_WIDTH, DESKTOP_SIDEBAR_RAIL_WIDTH, getEffectiveWorkspaceWidth, getMaximumSidebarWidth } from "../stores/app-layout.js";
@@ -690,6 +691,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 				{!workbenchSidebar ? <>
 					<div className="px-3.5 pb-1 pt-3 text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-subtle)]">{t("nav.workbench")}</div>
 					<NavItem icon={<NotebookText size={16} strokeWidth={1.85} />} label={t("nav.notebook")} active={page === "notebook"} onClick={() => navigateTo("notebook")} />
+					<NavItem icon={<FlaskConical size={16} strokeWidth={1.85} />} label={t("nav.experiments")} active={page === "experiments"} onClick={() => navigateTo("experiments")} />
 					<NavItem icon={<WandSparkles size={16} strokeWidth={1.85} />} label={t("nav.skills")} active={page === "skills"} onClick={() => navigateTo("skills")} />
 				</> : null}
 			</nav>

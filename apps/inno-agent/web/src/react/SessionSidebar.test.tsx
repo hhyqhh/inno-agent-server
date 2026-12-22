@@ -97,6 +97,8 @@ describe("Desktop sidebar message/file navigation", () => {
 		expect(notebookPanel.classList.contains("is-pinned")).toBe(true);
 		fireEvent.pointerLeave(container.querySelector(".inno-desktop-sidebar-rail")!);
 		expect(screen.queryByRole("radio", { name: "nav.files" })).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "nav.experiments" }));
+		expect(appStore.page).toBe("experiments");
 		fireEvent.click(screen.getByRole("button", { name: "nav.skills" }));
 		expect(appStore.page).toBe("skills");
 		expect(notebookPanel.getAttribute("aria-hidden")).toBe("true");
@@ -105,7 +107,7 @@ describe("Desktop sidebar message/file navigation", () => {
 	it("keeps the chat/files segment expanded when moving from chat preview to another rail icon until leaving the rail", async () => {
 		vi.useFakeTimers();
 		try {
-			appStore.page = "learner";
+			appStore.page = "experiments";
 			const { container } = render(<Layout previewOpenDelay={0} />);
 			const rail = container.querySelector(".inno-desktop-sidebar-rail")!;
 			const segment = container.querySelector(".inno-desktop-sidebar-segment")!;
@@ -374,7 +376,7 @@ describe("Desktop sidebar message/file navigation", () => {
 	});
 
 	it("opens a hovered file through the existing preview action without forcing the sidebar open", async () => {
-		appStore.page = "learner";
+		appStore.page = "experiments";
 		appStore.sidebarCollapsed = true;
 		const onPreviewFile = vi.fn();
 		render(<Layout onPreviewFile={onPreviewFile} />);

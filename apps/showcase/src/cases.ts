@@ -68,11 +68,6 @@ export interface CasePanels {
 		keyframes: WorkspaceKeyframe[];
 	} | null;
 	wiki: { keyframes: WikiKeyframe[] };
-	profile: {
-		firstEventAt: number | null;
-		events: Array<{ atMessage: number; toolCallId: string; summary: string }>;
-		profile: unknown | null;
-	};
 }
 
 export interface CaseDoc extends CaseMeta {

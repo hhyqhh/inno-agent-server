@@ -5,9 +5,9 @@ import type { InnoSettings } from "../../types/settings.js";
 import { Switch } from "../ui/Switch.js";
 import { SettingsSection, SettingsCard, SettingsRow } from "./primitives.js";
 
-/* ---------- Memory layer toggles (L1/L2/L3) ---------- */
+/* ---------- Memory layer toggles (experiments/L2/L3) ---------- */
 
-type MemoryLayer = "l1Enabled" | "l2Enabled" | "l3Enabled";
+type MemoryLayer = "experimentMemoryEnabled" | "l2Enabled" | "l3Enabled";
 
 function MemoryToggleRow({
 	enabled,
@@ -26,7 +26,7 @@ function MemoryToggleRow({
 		<SettingsRow
 			label={title}
 			description={desc}
-			control={<Switch checked={enabled} onChange={onToggle} disabled={saving} />}
+			control={<Switch checked={enabled} onChange={onToggle} disabled={saving} aria-label={title} />}
 		/>
 	);
 }
@@ -34,7 +34,7 @@ function MemoryToggleRow({
 function MemoryLayersCard({ settings }: { settings: InnoSettings }) {
 	const { t } = useTranslation();
 	const initial = {
-		l1Enabled: settings.memory?.l1Enabled !== false,
+		experimentMemoryEnabled: settings.memory?.experimentMemoryEnabled !== false,
 		l2Enabled: settings.memory?.l2Enabled !== false,
 		l3Enabled: settings.memory?.l3Enabled !== false,
 	};
@@ -43,11 +43,11 @@ function MemoryLayersCard({ settings }: { settings: InnoSettings }) {
 
 	useEffect(() => {
 		setState({
-			l1Enabled: settings.memory?.l1Enabled !== false,
+			experimentMemoryEnabled: settings.memory?.experimentMemoryEnabled !== false,
 			l2Enabled: settings.memory?.l2Enabled !== false,
 			l3Enabled: settings.memory?.l3Enabled !== false,
 		});
-	}, [settings.memory?.l1Enabled, settings.memory?.l2Enabled, settings.memory?.l3Enabled]);
+	}, [settings.memory?.experimentMemoryEnabled, settings.memory?.l2Enabled, settings.memory?.l3Enabled]);
 
 	async function handleToggle(key: MemoryLayer, next: boolean) {
 		setState((s) => ({ ...s, [key]: next }));
@@ -61,8 +61,8 @@ function MemoryLayersCard({ settings }: { settings: InnoSettings }) {
 		}
 	}
 
-	const layers: { key: MemoryLayer; ns: "l1" | "l2" | "memory" }[] = [
-		{ key: "l1Enabled", ns: "l1" },
+	const layers: { key: MemoryLayer; ns: "experiments" | "l2" | "memory" }[] = [
+		{ key: "experimentMemoryEnabled", ns: "experiments" },
 		{ key: "l2Enabled", ns: "l2" },
 		{ key: "l3Enabled", ns: "memory" },
 	];

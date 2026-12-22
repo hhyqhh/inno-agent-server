@@ -69,13 +69,13 @@
 		"describeHint": "You can review and edit every field afterward",
 		"describeShortcut": "⌘ / Ctrl + Enter",
 		"starterHeading": "Try an example",
-		"starterLesson": "Lesson planning with learning goals, activities, and differentiated exercises",
+		"starterLesson": "Plan a chemistry experiment with hypotheses, controls, and structured records",
 		"starterPaper": "Paper reading and writing assistant with citation management and document review",
-		"starterCoding": "Coding study and project practice with task breakdown, review, and structured notes",
+		"starterCoding": "Analyze molecular structures and reaction data with RDKit and reproducible notes",
 		"generatingDetail": "Analyzing your goal and matching skills from the catalog…",
 		"reviewBannerTitle": "Draft ready from your description",
 		"reviewBannerBody": "Recommended skills are highlighted below. Adjust anything before saving.",
-		"namePlaceholder": "e.g. Grade 5 Math Prep",
+		"namePlaceholder": "e.g. Green esterification study",
 		"purposePlaceholder": "Briefly describe goals, conventions, or key references…",
 		"optional": "Optional",
 		"purposeHint": "Helps the agent understand workspace context",
@@ -202,9 +202,9 @@
 		"tabs": {
 			"notebook": "Notebook",
 			"preview": "Preview",
-			"profile": "Profile",
 			"skills": "Skills",
-			"jobs": "Jobs"
+			"jobs": "Jobs",
+			"experiments": "Experiments"
 		},
 		"panelTitle": "Workspace files",
 		"fileCount": "{{count}} files",
@@ -324,7 +324,7 @@
 		"workbench": "Workbench",
 		"notebook": "Notebook",
 		"skills": "Skill Store",
-		"learner": "Learner Profile",
+		"experiments": "Experiment Records",
 		"jobs": "Jobs",
 		"workspaces": "Workspaces",
 		"theme": "Theme",
@@ -693,185 +693,65 @@
 		"distributeColumns": "Distribute columns",
 		"autoFitContents": "Fit contents"
 	},
-	"profile": {
-		"title": "Learner Profile",
-		"windowTitle": "Learner Profile",
-		"recentRecords": "Recent records",
-		"recentRecordsDialog": {
-			"title": "Recent records",
-			"subtitle": "{{count}} automatically captured learning events",
-			"empty": "No recent records yet"
-		},
-		"tabs": {
-			"today": "Today",
-			"profile": "Knowledge & Profile"
-		},
+	"experiments": {
+		"title": "Experiment Records",
+		"subtitle": "Tenant-scoped research notebook with structured provenance",
+		"new": "New experiment",
+		"refresh": "Refresh experiments",
+		"search": "Search",
+		"searchPlaceholder": "Search title, objective, results, or tags…",
+		"filterStatus": "Filter by status",
+		"allStatuses": "All statuses",
+		"version": "v{{version}}",
+		"updated": "Updated {{date}}",
+		"selectPrompt": "Select an experiment to inspect its complete record.",
+		"emptyTitle": "No experiment records yet",
+		"emptyDescription": "Create a record yourself or ask the research agent to capture one.",
+		"deleteConfirm": "Delete experiment “{{title}}”? This cannot be undone.",
 		"kpi": {
-			"avgProficiency": "Avg. proficiency",
-			"avgProficiencyHint": "Average proficiency across tracked concepts. Concepts at 80%+ count as mastered.",
-			"masteredCount": "{{mastered}}/{{total}} mastered",
-			"dueReview": "Due today",
-			"dueReviewSub": "Prioritize review",
-			"dueReviewEmpty": "All caught up",
-			"openPitfalls": "Open pitfalls",
-			"openPitfallsSub": "Needs practice",
-			"openPitfallsEmpty": "Looking good",
-			"activeGoals": "Active goals",
-			"totalGoals": "{{total}} total goals",
-			"noGoalsSub": "Click New goal to add"
+			"all": "Listed experiments",
+			"running": "Running",
+			"completed": "Completed",
+			"failed": "Failed"
 		},
-		"actions": {
-			"startReview": "Start review",
-			"reviewShort": "Review",
-			"startRepair": "Fix now"
+		"status": {
+			"planned": "Planned",
+			"running": "Running",
+			"completed": "Completed",
+			"failed": "Failed",
+			"archived": "Archived"
 		},
-		"resetPanelOrder": "Restore default order",
-		"resizePanel": "Resize the {{name}} panel",
-		"subtitle": "Built from conversations and learning events; editable.",
-		"refresh": "Refresh",
-		"empty": "No profile data yet.",
-		"version": "version {{version}} · {{updated}}",
-		"sections": {
-			"summary": "Summary",
-			"goals": "Goals",
-			"knowledge": "Knowledge",
-			"misconceptions": "Misconceptions",
-			"preferences": "Preferences"
+		"referenceKinds": {
+			"doi": "DOI",
+			"pubchem": "PubChem",
+			"url": "URL",
+			"file": "File",
+			"session": "Session"
 		},
-		"overview": {
-			"overallMastery": "Avg. proficiency",
-			"byDomain": "By domain",
-			"viewAll": "Clear filter",
-			"todayFocus": "Due for review today",
-			"focusCount": "{{count}} items",
-			"focusEmpty": "You're all caught up—no concepts due for review today.",
-			"reviewTag": "Review",
-			"pitfallTag": "Pitfall",
-			"activeGoalsInline": "{{count}} active goals",
-			"masteredInline": "{{mastered}}/{{total}} mastered",
-			"noDomainData": "Domain mastery will appear here as you learn and practice."
-		},
-		"summary": {
-			"placeholder": "Agent's high-level summary of the learner…",
-			"empty": "No learning summary yet. Click Edit to add one, or let the agent build it from your sessions.",
-			"emptyCompact": "No learning summary yet. Let AI draft one from your current learning profile.",
-			"generateAction": "Generate with AI",
-			"regenerate": "Regenerate",
-			"generating": "Generating…",
-			"manualEdit": "Write manually",
-			"activeGoals": "Active goals",
-			"concepts": "Concepts tracked",
-			"dueReviews": "Due for review",
-			"openMisconceptions": "Open misconceptions"
-		},
-		"goals": {
-			"addNew": "+ New goal",
-			"newTitle": "New learning goal",
-			"editTitle": "Edit learning goal",
-			"moreActions": "More actions",
-			"pause": "Pause goal",
-			"resume": "Resume goal",
-			"newSubtitle": "Set a clear direction so the agent can help you make steady progress",
-			"newGoalDefault": "New goal",
-			"addFailed": "Failed to add: {{message}}",
-			"nameLabel": "What do you want to learn?",
-			"namePlaceholder": "e.g. Master Rust ownership",
-			"empty": "No goals yet.",
-			"emptyActive": "No active goals right now.",
-			"filterActive": "Active",
-			"filterAll": "All",
+		"form": {
+			"newTitle": "New experiment record",
+			"editTitle": "Edit experiment record",
 			"title": "Title",
-			"type": "Type",
-			"priority": "Priority",
-			"priorityLevels": {
-				"high": "Top focus",
-				"medium": "Steady",
-				"low": "Explore"
-			},
-			"priorityBadge": "Focus",
 			"status": "Status",
-			"successCriteria": "Success criteria",
-			"successCriteriaHint": "(one per line, optional)",
-			"successCriteriaPlaceholder": "One per line…",
-			"generating": "Generating…",
-			"aiAssist": "AI assist",
-			"markComplete": "Mark as completed",
-			"markActive": "Mark as active",
-			"typeOptions": {
-				"skill": "Skill",
-				"concept": "Concept",
-				"project": "Project",
-				"exam": "Exam",
-				"habit": "Habit"
-			},
-			"statusOptions": {
-				"active": "Active",
-				"paused": "Paused",
-				"completed": "Completed",
-				"archived": "Archived"
-			}
-		},
-		"knowledge": {
-			"empty": "No concepts tracked yet.",
-			"emptyFiltered": "No concepts match the current filter.",
-			"searchPlaceholder": "Search concepts",
-			"filterAll": "All",
-			"filterDue": "Due",
-			"filterWeak": "Needs work",
-			"concept": "Concept",
-			"domain": "Domain",
-			"mastery": "Mastery",
-			"selfAssess": "Self-assessment",
-			"levels": {
-				"beginner": "New",
-				"familiar": "Familiar",
-				"proficient": "Independent",
-				"mastered": "Mastered"
-			},
-			"due": "Review due",
-			"dueNow": "Due now",
-			"diagnosis": "Diagnosis",
-			"noDiagnosis": "No diagnosis notes yet. Click Edit notes above to add one.",
-			"diagnosisPlaceholder": "Notes about current understanding…",
-			"nextActions": "Next actions",
-			"nextActionsPlaceholder": "One per line…",
-			"editNotes": "Edit notes",
-			"showMore": "Show {{count}} more",
-			"collapse": "Collapse",
-			"masteryState": {
-				"mastered": "Mastered",
-				"consolidating": "Consolidating",
-				"needsReview": "Needs review"
-			}
-		},
-		"misconceptions": {
-			"empty": "No misconceptions tracked.",
-			"openCount": "{{count}} open",
-			"allResolved": "All resolved",
-			"filterOpen": "Open",
-			"filterAll": "All",
-			"description": "Description",
-			"severity": "Severity",
-			"status": "Status",
-			"repair": "Repair strategy",
-			"statusOptions": {
-				"active": "active",
-				"repairing": "repairing",
-				"resolved": "resolved",
-				"stale": "stale"
-			}
-		},
-		"preferences": {
-			"explanationStyle": "Explanation style",
-			"practiceStyle": "Practice style",
-			"feedbackTone": "Feedback tone",
-			"avoid": "Avoid",
-			"addPlaceholder": "Press Enter to add…"
+			"objective": "Objective",
+			"hypothesis": "Hypothesis",
+			"protocol": "Protocol",
+			"conditions": "Conditions",
+			"observations": "Raw observations",
+			"results": "Results",
+			"conclusion": "Conclusion",
+			"tags": "Tags",
+			"references": "References",
+			"conditionsPlaceholder": "One per line: name | value | unit\nTemperature | 25 | °C",
+			"tagsPlaceholder": "Comma-separated, e.g. catalysis, esterification",
+			"referencesPlaceholder": "One per line: kind | value | label (optional)\ndoi | 10.1021/example | Supporting literature",
+			"invalidConditions": "Each condition must use: name | value | unit (optional).",
+			"invalidReferences": "Each reference must use a supported kind and value: kind | value | label (optional)."
 		}
 	},
 	"jobs": {
 		"title": "Scheduled Jobs",
-		"subtitle": "Recurring automations and reminders",
+		"subtitle": "Recurring research automations and reminders",
 		"searchPlaceholder": "Search scheduled jobs…",
 		"searchLabel": "Search scheduled jobs",
 		"scheduleTab": "Schedule",
@@ -879,7 +759,7 @@
 		"emptyFiltered": "No scheduled jobs match the current filters",
 		"filters": {
 			"all": "All",
-			"learning": "Learning check-in",
+			"learning": "Research check-in",
 			"reminder": "Reminders",
 			"paused": "Paused"
 		},
@@ -911,12 +791,12 @@
 			"copyOutput": "Copy output"
 		},
 		"checkIn": {
-			"title": "Today's learning check-in",
-			"cardTitle": "Learning check-in",
-			"subtitle": "Complete today's planned learning tasks to check in automatically",
+			"title": "Today's research check-in",
+			"cardTitle": "Research check-in",
+			"subtitle": "Complete today's planned research tasks to check in automatically",
 			"progress": "{{completed}}/{{total}} planned slots completed today",
-			"noTasks": "No required learning tasks today",
-			"autoCompleted": "Today's learning check-in is complete!",
+			"noTasks": "No required research tasks today",
+			"autoCompleted": "Today's research check-in is complete!",
 			"rangeLabel": "Date range",
 			"modeLabel": "Filter mode",
 			"range7d": "7d",
@@ -950,8 +830,8 @@
 			"notCheckedIn": "Not checked in",
 			"todayCompleted": "Today's check-in is complete",
 			"dateWithToday": "{{date}} ({{today}})",
-			"historyCompleted": "Learning check-in completed for this day",
-			"historyEmpty": "No learning task execution records for this day",
+			"historyCompleted": "Research check-in completed for this day",
+			"historyEmpty": "No research task execution records for this day",
 			"times": "{{count}} times",
 			"executionTimes": "{{date}} · {{count}} runs",
 			"monthLabel": "Month {{month}}",
@@ -984,7 +864,7 @@
 			"newTitle": "New job",
 			"editTitle": "Edit job",
 			"name": "Name",
-			"namePlaceholder": "e.g. Daily review",
+			"namePlaceholder": "e.g. Daily experiment review",
 			"taskType": "Task type",
 			"prompt": "Prompt",
 			"promptPlaceholder": "Instruction for the agent…",
@@ -1002,8 +882,8 @@
 			"advanced": "Advanced (Cron)",
 			"preview": "Next: {{time}}",
 			"quickPresets": "Quick presets",
-			"checkInTaskHint": "Counts toward your daily study check-in once completed.",
-			"reminderTaskHint": "Used for reminder notifications only; does not count toward check-ins.",
+			"checkInTaskHint": "Counts toward your daily research check-in once completed.",
+			"reminderTaskHint": "Used for reminder notifications only; does not count toward research check-ins.",
 			"workspace": "Workspace",
 			"defaultWorkspace": "Follow current / default workspace",
 			"missingWorkspaceError": "The previously bound workspace no longer exists. Please choose another workspace before saving.",
@@ -1011,24 +891,24 @@
 		},
 		"presets": {
 			"dailyReview": {
-				"label": "Daily review",
-				"name": "Daily study review",
-				"prompt": "Summarize key concepts from yesterday's notes and generate 5 self-check questions."
+				"label": "Daily experiment review",
+				"name": "Daily experiment review",
+				"prompt": "Summarize today's experiment conditions, observations, and results; flag missing raw data and suggest tomorrow's experiments."
 			},
 			"graphifyUpdate": {
-				"label": "Graph update",
-				"name": "Incremental knowledge graph update",
-				"prompt": "Scan today's new documents and conversations to incrementally update knowledge graph nodes and links."
+				"label": "Research graph update",
+				"name": "Incremental research knowledge graph update",
+				"prompt": "Scan today's experiment documents and research conversations to update links among compounds, reactions, literature, and experiments."
 			},
 			"weeklySummary": {
-				"label": "Weekly report",
-				"name": "Weekly study recap",
-				"prompt": "Summarize this week's learning progress, resolved blockers, and suggestions for next week."
+				"label": "Weekly research report",
+				"name": "Weekly research recap",
+				"prompt": "Summarize this week's experimental progress, key results, failure causes, and next week's plan with experiment records and DOI citations."
 			},
 			"checkInReminder": {
-				"label": "Check-in reminder",
-				"name": "Evening check-in reminder",
-				"prompt": "Check today's study check-in status and send a gentle reminder if incomplete."
+				"label": "Experiment record reminder",
+				"name": "Evening experiment record reminder",
+				"prompt": "Check whether today's experiments have conditions, raw observations, and results; send a reminder to complete any missing fields."
 			}
 		},
 		"frequency": {
@@ -1049,12 +929,11 @@
 			"6": "Sat"
 		},
 		"taskTypes": {
-			"daily_review": "Daily review",
-			"weekly_summary": "Weekly summary",
+			"daily_review": "Daily experiment review",
+			"weekly_summary": "Weekly research summary",
 			"graphify_update": "Graph update",
-			"learner_profile_reflection": "Profile reflection",
-			"spaced_review": "Spaced review",
-			"check_in_reminder": "Check-in reminder",
+			"spaced_review": "Literature review",
+			"check_in_reminder": "Research check-in reminder",
 			"push_reminder": "Push reminder",
 			"custom_prompt": "Custom prompt"
 		},
@@ -1217,11 +1096,6 @@
 		"providers": "Providers",
 		"newProvider": "New provider",
 		"memorySection": "Memory layers",
-		"l1": {
-			"title": "Learner profile (L1)",
-			"onDesc": "On: injects the learner profile each turn and lets tools update it for personalized teaching.",
-			"offDesc": "Off: the learner profile is neither read into the prompt nor updated by tools."
-		},
 		"l2": {
 			"title": "Knowledge base (L2)",
 			"onDesc": "On: lets the agent archive material to and query the Wiki knowledge base.",
@@ -1229,7 +1103,7 @@
 		},
 		"memory": {
 			"title": "Cross-conversation memory (L3)",
-			"onDesc": "On: searches past conversations via SQLite and auto-recalls relevant context.",
+			"onDesc": "On: searches past conversations and auto-recalls relevant context.",
 			"offDesc": "Off: replies use only the current workspace contents and the current conversation context."
 		},
 		"github": {
@@ -1762,10 +1636,15 @@
 			"template": "Sandbox template",
 			"restartNote": "Changes apply to sessions opened afterwards; a session that is already open uses them the next time it reopens.",
 			"saved": "Saved"
+		},
+		"experiments": {
+			"title": "Experiment records",
+			"onDesc": "On: the agent can create and update tenant-scoped experiment records and recall bounded summaries.",
+			"offDesc": "Off: experiment records are not injected into prompts and experiment tools are disabled."
 		}
 	},
 	"chat": {
-		"welcomePlaceholder": "What would you like to learn or build? Send a message to start…",
+		"welcomePlaceholder": "Ask about a compound, paper, or experiment to begin…",
 		"btwBroughtIn": {
 			"badge": "Brought in from quick ask",
 			"question": "Question",
@@ -1797,10 +1676,10 @@
 			"newChatDesc": "Start a new chat",
 			"modelDesc": "Switch model",
 			"empty": "No commands matching \"/{{query}}\"",
-			"profileDesc": "Open learner profile",
 			"jobsDesc": "View scheduled jobs",
 			"skillsDesc": "Manage skills",
-			"settingsDesc": "Open settings"
+			"settingsDesc": "Open settings",
+			"experimentsDesc": "Open experiment records"
 		},
 		"loadingSession": "Loading session…",
 		"workspaceSwitchExistingOnly": "The conversation title bar can only switch to an existing workspace",
@@ -1872,7 +1751,7 @@
 					"modify": "Modify",
 					"command": "Run checks",
 					"diagnostics": "Check diagnostics",
-					"record": "Record learning",
+					"record": "Record research",
 					"plan": "Organize plan",
 					"collab": "Delegate",
 					"external": "Call services",
@@ -1898,7 +1777,7 @@
 					"modify": "Modify files",
 					"command": "Run commands",
 					"diagnostics": "Check diagnostics",
-					"record": "Record learning progress",
+					"record": "Record research progress",
 					"plan": "Organize plan",
 					"collab": "Delegate tasks",
 					"external": "Call external services",

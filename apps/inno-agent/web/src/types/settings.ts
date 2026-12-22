@@ -130,9 +130,11 @@ export interface InnoSettings {
 	sandboxEditable?: boolean;
 	/** Server-managed surfaces: hide tenant edit affordances for these. */
 	serverManaged?: { providers?: boolean; tavily?: boolean; channelCredentials?: boolean };
+	/** Provider ownership; server entries are read-only, tenant entries are editable. */
+	providerSources?: Record<string, "server" | "tenant">;
 	/** True when the server has E2B_API_KEY in its environment. */
 	sandboxEnvKey?: boolean;
-	memory?: { l1Enabled: boolean; l2Enabled: boolean; l3Enabled: boolean };
+	memory?: { experimentMemoryEnabled: boolean; l2Enabled: boolean; l3Enabled: boolean };
 	smartInput?: SmartInputSettings;
 	ui?: { theme: string; mathSingleDollar: boolean };
 }

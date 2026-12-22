@@ -309,7 +309,7 @@ function isGroupableTraceStep(step: ChatTraceStep): boolean {
 	if (step.id.startsWith("permission:") || step.status === "waiting" || step.questionId || step.toolName === "ask_user_question") return false;
 	const { group } = descriptorFor(step.toolName).descriptor;
 	// The latest learning and Office traces alternate reasoning with local
-	// diagnostics and learner-record writes. These are ordinary grouped work.
+	// diagnostics and experiment-record writes. These are ordinary grouped work.
 	return group === "read" || group === "search" || group === "research" || group === "modify"
 		|| group === "command" || group === "diagnostics" || group === "record";
 }

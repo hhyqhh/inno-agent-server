@@ -10,7 +10,7 @@
 4. **严格的租户隔离**：所有会话、工作区、记忆、文件、技能、任务与通道操作必须绑定并校验已认证的 `tenantId` / 资源所有权，严禁跨租户读写或退回全局共享状态。
 5. **安全边界**：
    - Shell / 文件执行必须统一经 `ExecutionEnv` / `SandboxBackend` 抽象层接入：默认仅启用工作区受限文件环境（`WorkspaceFileEnv`）；生产开启 `config.sandbox.enabled` 时走远程 Sandbox（E2B）；现阶段过渡期允许通过 `INNO_EXEC_BACKEND=local` 启用 `LocalExecManager` 在 Worker 宿主机工作区内执行 bash（无交互式 PTY）。严禁在业务代码或工具中绕过该抽象层直接调用 `child_process` 执行宿主机命令，也严禁在工具层突破工作区路径 containment 校验。
-   - 平台级凭据（Provider API Key、Tavily、Sandbox、Bridge Token 等）仅由运维 `config.json` / 环境变量管理，严禁向租户开放写入。
+   - 平台级凭据（平台 Provider API Key、Tavily、Sandbox、Bridge Token 等）仅由运维 `config.json` / 环境变量管理，严禁向租户开放写入。租户自有 Provider 的 API Key 必须绑定已认证的 `tenantId` 并存入 PostgreSQL，接口只返回掩码；严禁跨租户读取、复用平台 Key 探测自定义地址，或写回/覆盖平台配置。
 6. **路径与配置单一入口**：
    - 运行时路径解析统一走 `apps/inno-agent/src/runtime.ts`，严禁在 `server.ts` 或业务代码中硬编码路径。
    - 配置读写统一走 `apps/inno-agent/src/config.ts`，严禁直接手写/覆盖 `config.json`。
