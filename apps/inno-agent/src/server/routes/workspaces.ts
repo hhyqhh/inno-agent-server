@@ -436,7 +436,9 @@ export async function handleWorkspacesRoutes(
 	const workspaceResourceMatch = /^\/api\/workspaces\/([^/]+)$/.exec(url.split("?", 1)[0]);
 	if (workspaceResourceMatch && (method === "PATCH" || method === "DELETE")) {
 		const resourceId = decodeRouteParam(workspaceResourceMatch[1]);
-		if (method === "DELETE" && (resourceId === TEMP_WORKSPACE_ID || resourceId === `tmp-${requestTenant.tenantId}`)) {
+		// Block the tenant's own tmp workspace before ownership lookup; the shared
+		// global "tmp" stays unowned so it keeps returning 404 via the guard below.
+		if (method === "DELETE" && resourceId === `tmp-${requestTenant.tenantId}`) {
 			json(res, 400, { error: "Cannot delete the shared tmp workspace" });
 			return true;
 		}
