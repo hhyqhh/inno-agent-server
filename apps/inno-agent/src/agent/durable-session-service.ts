@@ -487,6 +487,11 @@ export class DurableSessionService {
 		}));
 	}
 
+	/** Move a session to another workspace in the catalog (the cross-worker source of truth). */
+	async rebindWorkspace(req: IncomingMessage, id: string, workspaceId: string): Promise<DurableSessionSummary> {
+		return toSummary(await this.update(req, id, { workspaceId }));
+	}
+
 	/** Switch the model of one session. The catalog record is the source of truth
 	 * when a runtime opens, so it changes first; an open runtime is then told to
 	 * use the new model from its next request. A failure restores the old model. */
@@ -700,20 +705,52 @@ export class DurableSessionService {
 		return store && !(store instanceof LocalFsWorkspaceStore) ? store : null;
 	}
 
+	/**
+	 * Resolve `id`'s workspace on this worker, materializing the durable binding
+	 * + local directory first when a replica is configured. Uses a lazy download
+	 * filter: attachment/image preparation only needs the directory tree, not
+	 * every file body (individual files materialize on first tool access).
+	 */
+	private async resolveWorkspaceForRequest(
+		req: IncomingMessage,
+		id: string,
+		catalogWorkspaceId: string,
+	): Promise<{ workspaceId: string; workspaceRoot: string }> {
+		let workspaceId = catalogWorkspaceId;
+		if (this.options.workspaceReplica) {
+			const tenant = requireRequestTenant(req);
+			workspaceId = await this.options.workspaceReplica.materializeSession(
+				tenant, id, catalogWorkspaceId, { download: () => false },
+			);
+		}
+		const workspaceRoot = this.options.resolveWorkspaceDir(id, workspaceId);
+		if (!workspaceRoot) throw new Error(`Durable session workspace not found: ${workspaceId}`);
+		return { workspaceId, workspaceRoot };
+	}
+
+	/** Resolve (and materialize on this cold worker) the session's workspace. */
+	async resolveSessionWorkspace(
+		req: IncomingMessage,
+		id: string,
+	): Promise<{ workspaceId: string; workspaceRoot: string }> {
+		const record = await this.get(req, id);
+		if (!record) throw new Error("Durable session not found");
+		return this.resolveWorkspaceForRequest(req, id, record.workspaceId);
+	}
+
 	async prepareAttachments(req: IncomingMessage, id: string, raw: unknown): Promise<PreparedDurableAttachments | null> {
 		const parsed = parseChatAttachments(raw);
 		if (!parsed) return null;
 		const record = await this.get(req, id);
 		if (!record) throw new Error("Durable session not found");
-		const workspaceRoot = this.options.resolveWorkspaceDir(id, record.workspaceId);
-		if (!workspaceRoot) throw new Error(`Durable session workspace not found: ${record.workspaceId}`);
+		const { workspaceId, workspaceRoot } = await this.resolveWorkspaceForRequest(req, id, record.workspaceId);
 		const store = this.workspaceStore(req);
 		const attachments = store
-			? await validateChatAttachmentsInStore(parsed, store, record.workspaceId)
+			? await validateChatAttachmentsInStore(parsed, store, workspaceId)
 			: validateChatAttachments(parsed, workspaceRoot);
 		const context = buildAttachmentContext(attachments);
 		if (!context) return null;
-		return { attachments, context, workspaceId: record.workspaceId, workspaceRoot };
+		return { attachments, context, workspaceId, workspaceRoot };
 	}
 
 	async prepareImages(req: IncomingMessage, id: string, raw: unknown, requestId: string): Promise<PreparedDurableImages | null> {
@@ -722,14 +759,13 @@ export class DurableSessionService {
 		if (!refs && embedded.length === 0) return null;
 		const record = await this.get(req, id);
 		if (!record) throw new Error("Durable session not found");
-		const workspaceRoot = this.options.resolveWorkspaceDir(id, record.workspaceId);
-		if (!workspaceRoot) throw new Error(`Durable session workspace not found: ${record.workspaceId}`);
+		const { workspaceId, workspaceRoot } = await this.resolveWorkspaceForRequest(req, id, record.workspaceId);
 		const store = this.workspaceStore(req);
 		let images: Array<{ mimeType: string; workspacePath: string }>;
 		if (refs) {
 			for (const image of refs) {
-				if (store && record.workspaceId) {
-					const entry = await store.stat(record.workspaceId, image.workspacePath);
+				if (store && workspaceId) {
+					const entry = await store.stat(workspaceId, image.workspacePath);
 					if (!entry || entry.kind !== "file") throw new Error(`Chat image is not in the workspace: ${image.workspacePath}`);
 				} else {
 					const abs = resolveContainedPath(workspaceRoot, image.workspacePath);
@@ -741,12 +777,12 @@ export class DurableSessionService {
 			// Channel and other server-side callers still hand us bytes. The browser does not.
 			const paths = persistInlineImages(embedded, workspaceRoot, requestId);
 			if (paths.length !== embedded.length) throw new Error("Failed to persist every durable inline image");
-			if (store && record.workspaceId) {
+			if (store && workspaceId) {
 				for (const [index, image] of embedded.entries()) {
 					const rel = paths[index];
 					if (!rel) continue;
-					await store.write(record.workspaceId, rel, Buffer.from(image.data, "base64"))
-						.catch((error) => logger.warn({ err: error, workspaceId: record.workspaceId, rel }, "failed to mirror inline image into workspace store"));
+					await store.write(workspaceId, rel, Buffer.from(image.data, "base64"))
+						.catch((error) => logger.warn({ err: error, workspaceId, rel }, "failed to mirror inline image into workspace store"));
 				}
 			}
 			images = embedded.map((image, index) => ({ mimeType: image.mimeType, workspacePath: paths[index]! }));
@@ -758,7 +794,7 @@ export class DurableSessionService {
 			vision: model.input.includes("image"),
 			images,
 			fallbackContext: buildImagePathsHint(images.map((image) => image.workspacePath)),
-			workspaceId: record.workspaceId,
+			workspaceId,
 			workspaceRoot,
 		};
 	}

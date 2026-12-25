@@ -103,9 +103,23 @@ export async function handleSessionsRoutes(
 			: null;
 		const tenant = requireRequestTenant(req);
 		const presetWorkspaceId = `preset-${presetId}${tenant ? `-${tenant.tenantId}` : ""}`;
-		const existingPresetWorkspace = presetId
+		let existingPresetWorkspace = presetId
 			? workspaceRegistry.getWorkspace(presetWorkspaceId)
 			: null;
+		if (presetId && (!existingPresetWorkspace || workspaceReplica)) {
+			// Cold worker: a preset workspace opened on another worker lives only in
+			// PostgreSQL + object storage — materialize it (adopt + restore files)
+			// before deciding whether the preset needs a brand-new workspace. On a
+			// warm worker this still verifies the local cache against PostgreSQL.
+			const resolvedPreset = await resolveRequestWorkspace(
+				req, workspaceRegistry, tenantStore, presetWorkspaceId, workspaceReplica,
+			);
+			if (existingPresetWorkspace && !resolvedPreset) {
+				// The replicated row was deleted elsewhere: drop the stale local entry.
+				workspaceRegistry.deleteWorkspace(presetWorkspaceId, { removeFiles: false });
+			}
+			existingPresetWorkspace = resolvedPreset;
+		}
 		if (existingPresetWorkspace && !await ownsRequestResource(req, tenantStore, "workspace", existingPresetWorkspace.id)) {
 			json(res, 404, { error: "Workspace not found" });
 			return true;

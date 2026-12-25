@@ -29,6 +29,22 @@ export interface WorkspaceFileRow {
 	mtimeMs: number;
 }
 
+/** One replicated workspace registry row (`tenant_workspaces`). */
+export interface WorkspaceRow {
+	workspaceId: string;
+	relPath: string;
+	name: string;
+	isTemp: boolean;
+	createdAt: string;
+	updatedAt: string;
+}
+
+/** One session→workspace binding, with the catalog column as fallback. */
+export interface SessionWorkspaceRow {
+	sessionId: string;
+	workspaceId: string;
+}
+
 export interface LegacyMigrationReport {
 	dryRun: boolean;
 	ownerUserId: string;
@@ -448,7 +464,7 @@ export class TenantStore {
 		);
 	}
 
-	async getWorkspaceRow(context: TenantContext, workspaceId: string): Promise<{ workspaceId: string; relPath: string; name: string; isTemp: boolean; createdAt: string; updatedAt: string } | null> {
+	async getWorkspaceRow(context: TenantContext, workspaceId: string): Promise<WorkspaceRow | null> {
 		const rows = await this.pool.query(
 			`SELECT workspace_id, rel_path, name, is_temp,
 				 created_at::text AS created_at, updated_at::text AS updated_at
@@ -460,6 +476,45 @@ export class TenantStore {
 			workspaceId: row.workspace_id, relPath: row.rel_path, name: row.name,
 			isTemp: row.is_temp, createdAt: row.created_at, updatedAt: row.updated_at,
 		} : null;
+	}
+
+	/** All replicated workspace rows of a tenant (newest `updated_at` first). */
+	async listWorkspaceRows(context: TenantContext): Promise<WorkspaceRow[]> {
+		const rows = await this.pool.query(
+			`SELECT workspace_id, rel_path, name, is_temp,
+				 created_at::text AS created_at, updated_at::text AS updated_at
+			 FROM tenant_workspaces WHERE tenant_id = $1
+			 ORDER BY updated_at DESC, workspace_id`,
+			[context.tenantId],
+		);
+		return rows.rows.map((row) => ({
+			workspaceId: row.workspace_id, relPath: row.rel_path, name: row.name,
+			isTemp: row.is_temp, createdAt: row.created_at, updatedAt: row.updated_at,
+		}));
+	}
+
+	/**
+	 * Effective session→workspace bindings for a tenant. A `session_workspaces`
+	 * row whose target workspace still exists wins; otherwise the catalog's
+	 * `durable_sessions.workspace_id` is used as the fallback.
+	 */
+	async listSessionWorkspaces(context: TenantContext): Promise<SessionWorkspaceRow[]> {
+		const rows = await this.pool.query<{ session_id: string; workspace_id: string }>(
+			`SELECT ds.id AS session_id,
+					COALESCE(
+						(SELECT sw.workspace_id
+						 FROM session_workspaces sw
+						 JOIN tenant_workspaces tw
+						   ON tw.tenant_id = sw.tenant_id AND tw.workspace_id = sw.workspace_id
+						 WHERE sw.tenant_id = ds.tenant_id AND sw.session_id = ds.id),
+						ds.workspace_id
+					) AS workspace_id
+			 FROM durable_sessions ds
+			 WHERE ds.tenant_id = $1
+			 ORDER BY ds.id`,
+			[context.tenantId],
+		);
+		return rows.rows.map((row) => ({ sessionId: row.session_id, workspaceId: row.workspace_id }));
 	}
 
 	async deleteWorkspaceRow(context: TenantContext, workspaceId: string): Promise<void> {

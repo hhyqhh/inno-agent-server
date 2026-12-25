@@ -106,51 +106,77 @@ export class WorkspaceReplica {
 	}
 
 	/**
-	 * Ensure the local registry knows `workspaceId`, adopting the replicated
-	 * row when the workspace was created on another worker. Returns the local
-	 * meta or null when the workspace is unknown everywhere.
+	 * Ensure the local registry knows `workspaceId` and that the workspace still
+	 * exists in PostgreSQL (the cross-worker source of truth):
+	 * - PG row missing → evict any stale local cache entry and return null;
+	 * - PG row present + local entry present → refresh `name` / `updatedAt` only
+	 *   (never re-pull: a lazy-pulled worker keeps its existing working copy);
+	 * - first materialization on this worker → adopt, create the directory, and
+	 *   restore files from the object-store replica.
 	 */
 	async materializeWorkspace(context: TenantContext, workspaceId: string,
 		options?: { download?: (relPath: string) => boolean }): Promise<WorkspaceMeta | null> {
-		const local = this.registry.getWorkspace(workspaceId);
-		if (local) return local;
 		const row = await this.store.getWorkspaceRow(context, workspaceId);
-		if (!row) return null;
-		const meta = this.registry.adoptWorkspace({
+		const local = this.registry.getWorkspace(workspaceId);
+		if (!row) {
+			if (local) {
+				this.registry.deleteWorkspace(workspaceId, { removeFiles: false });
+				logger.info({ workspaceId, tenantId: context.tenantId }, "evicted stale local workspace cache: row no longer exists in PostgreSQL");
+			}
+			return null;
+		}
+		const meta: WorkspaceMeta = {
 			id: row.workspaceId, name: row.name, relPath: row.relPath,
 			createdAt: row.createdAt, updatedAt: row.updatedAt, isTemp: row.isTemp,
-		});
-		const dir = join(this.registry.workspaceRoot, meta.relPath);
+		};
+		if (local) return this.registry.adoptWorkspace(meta);
+		const adopted = this.registry.adoptWorkspace(meta);
+		const dir = join(this.registry.workspaceRoot, adopted.relPath);
 		mkdirSync(dir, { recursive: true });
 		// A freshly adopted workspace is empty locally — pull its replica before
 		// callers write, so remote files aren't "missing" from the next push.
 		logger.info({ workspaceId, tenantId: context.tenantId }, "workspace adopted locally; restoring files from the object-store replica");
-		await this.pull(context, workspaceId, dir, options);
-		return meta;
+		try {
+			await this.pull(context, workspaceId, dir, options);
+		} catch (error) {
+			// Do not leave an adopted-but-unrestored entry behind: a later call
+			// would treat the workspace as already local and skip the pull.
+			this.registry.deleteWorkspace(workspaceId, { removeFiles: false });
+			throw error;
+		}
+		return adopted;
 	}
 
 	/**
-	 * Resolve the workspace a session opens on this worker: an existing local
-	 * binding wins, then the replicated binding, then the catalog workspace,
-	 * then the shared tmp fallback. Adopted bindings are written into the local
-	 * session map so `getSessionWorkspaceId` resolves correctly afterwards.
+	 * Resolve the workspace a session opens on this worker from the durable
+	 * source of truth: PG `session_workspaces` → catalog `workspace_id` → local
+	 * cache → this tenant's own `tmp-<tenantId>` fallback. Never falls back to
+	 * the global shared `.tmp` workspace.
 	 */
 	async materializeSessionWorkspace(context: TenantContext, sessionId: string, catalogWorkspaceId?: string | null,
 		options?: { download?: (relPath: string) => boolean }): Promise<string> {
-		if (this.registry.isSessionBound(sessionId)) {
-			const id = this.registry.getSessionWorkspaceId(sessionId);
-			await this.materializeWorkspace(context, id, options);
-			return id;
-		}
-		const candidates = [await this.store.getSessionWorkspace(context, sessionId), catalogWorkspaceId ?? null];
+		const pgBinding = await this.store.getSessionWorkspace(context, sessionId);
+		const localBinding = this.registry.isSessionBound(sessionId)
+			? this.registry.getSessionWorkspaceId(sessionId)
+			: null;
+		const candidates = [pgBinding, catalogWorkspaceId ?? null, localBinding];
 		for (const id of candidates) {
 			if (!id || id === TEMP_WORKSPACE_ID) continue;
-			if (await this.materializeWorkspace(context, id, options)) {
-				this.registry.bindSession(sessionId, id);
-				return id;
-			}
+			const meta = await this.materializeWorkspace(context, id, options);
+			if (!meta) continue;
+			this.registry.bindSession(sessionId, id);
+			if (pgBinding !== id) await this.setSessionBinding(context, sessionId, id);
+			return id;
 		}
-		return TEMP_WORKSPACE_ID;
+		const tempId = `tmp-${context.tenantId}`;
+		let temp = await this.materializeWorkspace(context, tempId, options);
+		if (!temp) {
+			temp = this.registry.createWorkspace({ isTemp: true, tempId });
+			await this.replicateWorkspace(context, temp);
+		}
+		this.registry.bindSession(sessionId, tempId);
+		if (pgBinding !== tempId) await this.setSessionBinding(context, sessionId, tempId);
+		return tempId;
 	}
 
 	// ---- File sync -----------------------------------------------------------

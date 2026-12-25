@@ -304,15 +304,24 @@ export class WorkspaceRegistry {
 
 	/**
 	 * Insert a workspace exactly as described (used when materializing a
-	 * replicated row from durable storage). No-op when the id already exists.
+	 * replicated row from durable storage). When the id already exists only its
+	 * replicated display metadata (`name` / `updatedAt`) is refreshed — local
+	 * files and path are left untouched.
 	 */
 	adoptWorkspace(meta: WorkspaceMeta): WorkspaceMeta {
 		const reg = this.loadRegistry();
 		const existing = reg.workspaces.find((w) => w.id === meta.id);
-		if (existing) return existing;
+		if (existing) {
+			if (existing.name !== meta.name || existing.updatedAt !== meta.updatedAt) {
+				existing.name = meta.name;
+				existing.updatedAt = meta.updatedAt;
+				this.saveRegistry(reg);
+			}
+			return existing;
+		}
 		reg.workspaces.push({ ...meta });
 		this.saveRegistry(reg);
-		return meta;
+		return { ...meta };
 	}
 
 	renameWorkspace(id: string, name: string): WorkspaceMeta | null {

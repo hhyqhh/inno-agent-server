@@ -24,7 +24,11 @@ export async function resolveRequestWorkspace(
 		return (replica ? await replica.materializeWorkspace(tenant, requestedId) : null) ?? registry.getWorkspace(requestedId);
 	}
 	const tempId = `tmp-${tenant.tenantId}`;
-	const existing = registry.getWorkspace(tempId) ?? (replica ? await replica.materializeWorkspace(tenant, tempId) : null);
+	// Always consult PostgreSQL first when a replica exists so a stale local
+	// entry can never win over the cross-worker truth source.
+	const existing = replica
+		? await replica.materializeWorkspace(tenant, tempId)
+		: registry.getWorkspace(tempId);
 	if (existing && await store.ownsResource(tenant, "workspace", tempId)) {
 		if (replica) await replica.replicateWorkspace(tenant, existing);
 		return existing;
@@ -61,7 +65,16 @@ export async function resolveRequestWorkspaceForRead(
 	let workspace = registry.getWorkspace(tempId);
 	if (!workspace) {
 		const row = await store.getWorkspaceRow(tenant, tempId);
-		workspace = registry.createWorkspace({ isTemp: true, tempId, name: row?.name });
+		if (row) {
+			// Do not adopt a PG-backed workspace without materializing its files:
+			// an empty local entry would make a later materializeWorkspace believe
+			// the workspace is already local and skip the replica pull.
+			if (!await store.ownsResource(tenant, "workspace", tempId)) {
+				await store.claimResource(tenant, "workspace", tempId);
+			}
+			return { id: row.workspaceId, name: row.name };
+		}
+		workspace = registry.createWorkspace({ isTemp: true, tempId });
 	}
 	if (!await store.ownsResource(tenant, "workspace", tempId)) {
 		await store.claimResource(tenant, "workspace", tempId);
