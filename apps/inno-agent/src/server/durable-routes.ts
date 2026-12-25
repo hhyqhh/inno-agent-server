@@ -547,6 +547,16 @@ export async function handleDurableChatRoutes(
 		const requestId = typeof body.clientRequestId === "string" && body.clientRequestId.trim()
 			? body.clientRequestId
 			: `http-${crypto.randomUUID()}`;
+		try {
+			// Cold workers: materialize the session's workspace (directories only,
+			// lazy download) before preparing attachments or opening the runtime.
+			if (typeof ctx.service.resolveSessionWorkspace === "function") {
+				await ctx.service.resolveSessionWorkspace(req, sessionId);
+			}
+		} catch {
+			json(res, 404, { error: "Session workspace not found" });
+			return true;
+		}
 		const attachments = await ctx.service.prepareAttachments(req, sessionId, body.attachments);
 		const images = await ctx.service.prepareImages(req, sessionId, body.images, requestId);
 		const recallContext = await ctx.service.prepareRecallContext(req, sessionId, prompt);
@@ -591,9 +601,21 @@ export async function handleDurableChatRoutes(
 		json(res, 409, { error: "Session already has an active chat turn" });
 		return true;
 	}
-	const workspaceId = ctx.workspaceRegistry.getSessionWorkspaceId(sessionId);
-	const workspaceRoot = ctx.workspaceRegistry.resolveWorkspaceDir(workspaceId);
-	if (!workspaceRoot) { json(res, 404, { error: "Session workspace not found" }); return true; }
+	let workspaceId: string;
+	let workspaceRoot: string;
+	if (typeof ctx.service.resolveSessionWorkspace === "function") {
+		try {
+			({ workspaceId, workspaceRoot } = await ctx.service.resolveSessionWorkspace(req, sessionId));
+		} catch {
+			json(res, 404, { error: "Session workspace not found" });
+			return true;
+		}
+	} else {
+		workspaceId = ctx.workspaceRegistry.getSessionWorkspaceId(sessionId);
+		const resolvedRoot = ctx.workspaceRegistry.resolveWorkspaceDir(workspaceId);
+		if (!resolvedRoot) { json(res, 404, { error: "Session workspace not found" }); return true; }
+		workspaceRoot = resolvedRoot;
+	}
 	const attachments = await ctx.service.prepareAttachments(req, sessionId, body.attachments);
 	const images = await ctx.service.prepareImages(req, sessionId, body.images, clientRequestId);
 	let baseline: Awaited<ReturnType<DurableSessionService["snapshot"]>>;

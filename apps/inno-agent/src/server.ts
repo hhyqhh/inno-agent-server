@@ -903,7 +903,9 @@ const durableSessions = new DurableSessionService({
 	getLocalConfig: () => config,
 	enabled: true,
 	resolveWorkspaceDir: (sessionId, fallbackWorkspaceId) => workspaceRegistry.resolveWorkspaceDir(
-		workspaceRegistry.getSessionWorkspaceId(sessionId) || fallbackWorkspaceId,
+		workspaceRegistry.isSessionBound(sessionId)
+			? workspaceRegistry.getSessionWorkspaceId(sessionId)
+			: fallbackWorkspaceId,
 	) ?? undefined,
 	getChannelRegistry: () => channelRegistry,
 	skillsDir,

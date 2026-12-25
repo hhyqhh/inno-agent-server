@@ -435,7 +435,12 @@ export async function handleWorkspacesRoutes(
 	// Guard registry subresources before reading metadata or touching the filesystem.
 	const workspaceResourceMatch = /^\/api\/workspaces\/([^/]+)$/.exec(url.split("?", 1)[0]);
 	if (workspaceResourceMatch && (method === "PATCH" || method === "DELETE")) {
-		if (!await ownsWorkspace(decodeRouteParam(workspaceResourceMatch[1]))) {
+		const resourceId = decodeRouteParam(workspaceResourceMatch[1]);
+		if (method === "DELETE" && (resourceId === TEMP_WORKSPACE_ID || resourceId === `tmp-${requestTenant.tenantId}`)) {
+			json(res, 400, { error: "Cannot delete the shared tmp workspace" });
+			return true;
+		}
+		if (!await ownsWorkspace(resourceId)) {
 			json(res, 404, { error: "Workspace not found" });
 			return true;
 		}
@@ -594,13 +599,48 @@ export async function handleWorkspacesRoutes(
 		return false;
 	};
 	const resolveSessionWorkspace = async (sessionId: string): Promise<WorkspaceMeta | null> => {
-		const currentId = workspaceRegistry.getSessionWorkspaceId(sessionId);
-		const workspace = await resolveWorkspace(currentId);
-		if (workspace && workspace.id !== currentId) {
-			workspaceRegistry.bindSession(sessionId, workspace.id);
-			if (replica && requestTenant) await replica.setSessionBinding(requestTenant, sessionId, workspace.id);
+		const catalog = await durableSessions.get(req, sessionId);
+		const catalogWorkspaceId = catalog?.workspaceId ?? null;
+		const cachedWorkspaceId = workspaceRegistry.isSessionBound(sessionId)
+			? workspaceRegistry.getSessionWorkspaceId(sessionId)
+			: null;
+		const pgBinding = await tenantStore.getSessionWorkspace(requestTenant, sessionId);
+		// Priority: PG session_workspaces → catalog workspace_id → local cache → tenant tmp.
+		const candidates = [pgBinding, catalogWorkspaceId, cachedWorkspaceId]
+			.filter((id): id is string => Boolean(id));
+		let workspace: WorkspaceMeta | null = null;
+		for (const id of candidates) {
+			if (id === TEMP_WORKSPACE_ID) continue;
+			workspace = await resolveWorkspace(id);
+			if (workspace) break;
+		}
+		if (!workspace) workspace = await resolveWorkspace(TEMP_WORKSPACE_ID);
+		if (!workspace) return null;
+		const localBinding = workspaceRegistry.isSessionBound(sessionId)
+			? workspaceRegistry.getSessionWorkspaceId(sessionId)
+			: null;
+		if (localBinding !== workspace.id) workspaceRegistry.bindSession(sessionId, workspace.id);
+		// Only repair PostgreSQL when the stored binding was missing or stale.
+		if (pgBinding !== workspace.id) {
+			if (replica) await replica.setSessionBinding(requestTenant, sessionId, workspace.id);
+			else await tenantStore.setSessionWorkspace(requestTenant, sessionId, workspace.id);
+		}
+		if (catalog && typeof durableSessions.rebindWorkspace === "function" && catalogWorkspaceId !== workspace.id) {
+			await durableSessions.rebindWorkspace(req, sessionId, workspace.id).catch((error) => {
+				logger.warn({ err: error, sessionId, workspaceId: workspace!.id }, "failed to sync session catalog workspace binding");
+			});
 		}
 		return workspace;
+	};
+	const pullSwitchWorkspaces = async (sourceWorkspaceId: string, targetWorkspaceId: string): Promise<void> => {
+		if (!replica) return;
+		const sourceRoot = workspaceRegistry.resolveWorkspaceDir(sourceWorkspaceId);
+		const targetRoot = workspaceRegistry.resolveWorkspaceDir(targetWorkspaceId);
+		// Lazy-pulled sessions may not have every file on this worker's disk yet;
+		// pull both sides so previews inspect real files and moves/copies don't
+		// silently miss deferred bodies.
+		if (sourceRoot) await replica.pull(requestTenant, sourceWorkspaceId, sourceRoot);
+		if (targetRoot) await replica.pull(requestTenant, targetWorkspaceId, targetRoot);
 	};
 
 	// --- Workspace API ---
@@ -1455,27 +1495,64 @@ export async function handleWorkspacesRoutes(
 	// --- Workspaces registry API ---
 	if (method === "GET" && url === "/api/workspaces") {
 		const tenant = requireRequestTenant(req);
-		if (tenant && !tenantStore) throw new Error("Tenant store is required for an authenticated request");
-		if (tenant) await resolveWorkspace(TEMP_WORKSPACE_ID);
-		const [ownedWorkspaceIds, ownedSessionIds] = tenant
-			? await Promise.all([
-				tenantStore!.listResourceIds(tenant, "workspace"),
-				tenantStore!.listResourceIds(tenant, "session"),
-			])
-			: [null, null];
-		if (replica && tenant && ownedWorkspaceIds) {
-			for (const ownedId of ownedWorkspaceIds) {
-				if (!workspaceRegistry.getWorkspace(ownedId)) await replica.materializeWorkspace(tenant, ownedId);
-			}
+		if (!tenantStore) throw new Error("Tenant store is required for an authenticated request");
+		// Ensure this tenant's own tmp workspace exists in PostgreSQL, without
+		// adopting/materializing any workspace onto this worker's disk.
+		const tempId = `tmp-${tenant.tenantId}`;
+		if (!await tenantStore.ownsResource(tenant, "workspace", tempId)) {
+			await tenantStore.claimResource(tenant, "workspace", tempId);
 		}
-		const workspaces = workspaceRegistry.listWorkspaces()
-			.filter((workspace) => !ownedWorkspaceIds || ownedWorkspaceIds.has(workspace.id))
-			.map((workspace) => ({
-				...workspace,
-				sessionIds: ownedSessionIds
-					? workspace.sessionIds.filter((id) => ownedSessionIds.has(id))
-					: workspace.sessionIds,
-			}));
+		let tempRow = await tenantStore.getWorkspaceRow(tenant, tempId);
+		if (!tempRow) {
+			const meta = workspaceRegistry.getWorkspace(tempId) ?? workspaceRegistry.createWorkspace({ isTemp: true, tempId });
+			await tenantStore.upsertWorkspaceRow(tenant, {
+				workspaceId: meta.id, relPath: meta.relPath, name: meta.name, isTemp: meta.isTemp,
+			});
+			tempRow = await tenantStore.getWorkspaceRow(tenant, tempId) ?? {
+				workspaceId: meta.id, relPath: meta.relPath, name: meta.name,
+				isTemp: meta.isTemp, createdAt: meta.createdAt, updatedAt: meta.updatedAt,
+			};
+		}
+		const [storedRows, sessionBindings, ownedWorkspaceIds, ownedSessionIds] = await Promise.all([
+			tenantStore.listWorkspaceRows(tenant),
+			tenantStore.listSessionWorkspaces(tenant),
+			tenantStore.listResourceIds(tenant, "workspace"),
+			tenantStore.listResourceIds(tenant, "session"),
+		]);
+		// Assemble the list strictly from PostgreSQL (the cross-worker truth
+		// source) — never pull object-storage files for a list request.
+		const rows = storedRows.some((row) => row.workspaceId === tempId)
+			? storedRows
+			: [...storedRows, tempRow];
+		for (const row of rows) {
+			// Refresh only the metadata of workspaces this worker already
+			// materialized locally; never adopt a not-yet-pulled workspace (that
+			// would make a later materializeWorkspace skip mkdir + replica.pull).
+			if (!workspaceRegistry.getWorkspace(row.workspaceId)) continue;
+			workspaceRegistry.adoptWorkspace({
+				id: row.workspaceId, name: row.name, relPath: row.relPath,
+				createdAt: row.createdAt, updatedAt: row.updatedAt, isTemp: row.isTemp,
+			});
+		}
+		const visibleRows = rows.filter((row) =>
+			row.workspaceId === tempId || !ownedWorkspaceIds || ownedWorkspaceIds.has(row.workspaceId));
+		const visibleIds = new Set(visibleRows.map((row) => row.workspaceId));
+		const sessionsByWorkspace = new Map<string, string[]>();
+		for (const binding of sessionBindings) {
+			if (ownedSessionIds && !ownedSessionIds.has(binding.sessionId)) continue;
+			// Sessions whose bound workspace was deleted (or is not visible) fall
+			// back to this tenant's own tmp workspace, never a shared global one.
+			const targetId = visibleIds.has(binding.workspaceId) ? binding.workspaceId : tempId;
+			const list = sessionsByWorkspace.get(targetId) ?? [];
+			list.push(binding.sessionId);
+			sessionsByWorkspace.set(targetId, list);
+		}
+		const workspaces = visibleRows.map((row) => ({
+			id: row.workspaceId, name: row.name, relPath: row.relPath,
+			createdAt: row.createdAt, updatedAt: row.updatedAt, isTemp: row.isTemp,
+			sessionIds: sessionsByWorkspace.get(row.workspaceId) ?? [],
+		}));
+		workspaces.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 		json(res, 200, workspaces);
 		return true;
 	}
@@ -1528,12 +1605,34 @@ export async function handleWorkspacesRoutes(
 
 	const workspacePatchMatch = matchRoute("PATCH", method, url, "/api/workspaces/:id");
 	if (workspacePatchMatch) {
+		const id = decodeURIComponent(workspacePatchMatch.id);
 		const body = (await readBody(req)) as Record<string, unknown>;
 		const name = typeof body.name === "string" ? body.name : "";
 		if (!name.trim()) { json(res, 400, { error: "Missing name" }); return true; }
-		const updated = workspaceRegistry.renameWorkspace(decodeURIComponent(workspacePatchMatch.id), name);
+		const local = workspaceRegistry.getWorkspace(id);
+		const row = await tenantStore.getWorkspaceRow(requestTenant, id);
+		if (replica && !row) {
+			// PostgreSQL is the truth source: evict a stale local cache entry
+			// instead of resurrecting a workspace another worker already deleted.
+			if (local) workspaceRegistry.deleteWorkspace(id, { removeFiles: false });
+			json(res, 404, { error: "Workspace not found" });
+			return true;
+		}
+		if (!local && !row) { json(res, 404, { error: "Workspace not found" }); return true; }
+		let updated: WorkspaceMeta | null = local ? workspaceRegistry.renameWorkspace(id, name) : null;
+		if (!updated && row) {
+			// Cold worker: the workspace was never materialized here. Update the
+			// replicated row directly without pulling its files onto this disk.
+			updated = {
+				id: row.workspaceId, name: name.trim(), relPath: row.relPath,
+				createdAt: row.createdAt, updatedAt: new Date().toISOString(), isTemp: row.isTemp,
+			};
+		}
 		if (!updated) { json(res, 404, { error: "Workspace not found" }); return true; }
 		if (replica && requestTenant) await replica.replicateWorkspace(requestTenant, updated);
+		else await tenantStore.upsertWorkspaceRow(requestTenant, {
+			workspaceId: updated.id, relPath: updated.relPath, name: updated.name, isTemp: updated.isTemp,
+		});
 		json(res, 200, updated);
 		return true;
 	}
@@ -1545,16 +1644,32 @@ export async function handleWorkspacesRoutes(
 			json(res, 409, { error: "Cannot delete a workspace with an active chat turn" });
 			return true;
 		}
-		if (id === TEMP_WORKSPACE_ID) {
+		if (id === TEMP_WORKSPACE_ID || id === `tmp-${requestTenant.tenantId}`) {
 			json(res, 400, { error: "Cannot delete the shared tmp workspace" });
 			return true;
 		}
 		const params = new URL(url, "http://localhost").searchParams;
 		const removeFiles = params.get("removeFiles") === "1" || params.get("removeFiles") === "true";
-		const ok = workspaceRegistry.deleteWorkspace(id, { removeFiles });
-		if (!ok) { json(res, 404, { error: "Workspace not found" }); return true; }
+		const local = workspaceRegistry.getWorkspace(id);
+		const row = await tenantStore.getWorkspaceRow(requestTenant, id);
+		if (replica && !row) {
+			if (local) workspaceRegistry.deleteWorkspace(id, { removeFiles: false });
+			json(res, 404, { error: "Workspace not found" });
+			return true;
+		}
+		if (!local && !row) { json(res, 404, { error: "Workspace not found" }); return true; }
+		if (local && !workspaceRegistry.deleteWorkspace(id, { removeFiles })) {
+			json(res, 404, { error: "Workspace not found" });
+			return true;
+		}
+		if (!local && row && removeFiles) {
+			const root = workspaceRegistry.workspaceRoot;
+			const dir = join(root, row.relPath);
+			if (isWithin(root, dir) && existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+		}
 		await releaseRequestResource(req, tenantStore, "workspace", id);
-		if (replica && requestTenant) await replica.deleteWorkspace(requestTenant, id);
+		if (replica) await replica.deleteWorkspace(requestTenant, id);
+		else await tenantStore.deleteWorkspaceRow(requestTenant, id);
 		json(res, 200, { id, deleted: true, removedFiles: removeFiles });
 		return true;
 	}
@@ -1576,11 +1691,13 @@ export async function handleWorkspacesRoutes(
 			return true;
 		}
 		const targetWorkspaceId = targetWorkspace.id;
-		if (!await resolveSessionWorkspace(sessionId)) {
+		const sourceWorkspace = await resolveSessionWorkspace(sessionId);
+		if (!sourceWorkspace) {
 			json(res, 404, { error: "Workspace not found" });
 			return true;
 		}
 		if (!isAvailableSwitchTarget(targetWorkspaceId)) return true;
+		await pullSwitchWorkspaces(sourceWorkspace.id, targetWorkspaceId);
 		try {
 			const preview = await buildWorkspaceSwitchPreview({
 				kv: ctx.stateKv,
@@ -1613,7 +1730,8 @@ export async function handleWorkspacesRoutes(
 			return true;
 		}
 		const targetWorkspaceId = targetWorkspace.id;
-		if (!await resolveSessionWorkspace(sessionId)) {
+		const sourceWorkspace = await resolveSessionWorkspace(sessionId);
+		if (!sourceWorkspace) {
 			json(res, 404, { error: "Workspace not found" });
 			return true;
 		}
@@ -1627,7 +1745,7 @@ export async function handleWorkspacesRoutes(
 			return true;
 		}
 		const fileActions = Object.fromEntries(entries) as Record<string, WorkspaceSwitchFileAction>;
-		const sourceWorkspaceId = workspaceRegistry.getSessionWorkspaceId(sessionId);
+		const sourceWorkspaceId = sourceWorkspace.id;
 		if (sourceWorkspaceId === targetWorkspaceId) {
 			json(res, 409, { error: "Session is already bound to this workspace" });
 			return true;
@@ -1639,6 +1757,7 @@ export async function handleWorkspacesRoutes(
 			json(res, 404, { error: "Workspace path is not available" });
 			return true;
 		}
+		await pullSwitchWorkspaces(sourceWorkspaceId, targetWorkspaceId);
 		let preview;
 		try {
 			preview = await buildWorkspaceSwitchPreview({
@@ -1659,9 +1778,13 @@ export async function handleWorkspacesRoutes(
 			json(res, 404, { error: "Target workspace not found" });
 			return true;
 		}
+		if (replica) await replica.setSessionBinding(requestTenant, sessionId, targetWorkspaceId);
+		else await tenantStore.setSessionWorkspace(requestTenant, sessionId, targetWorkspaceId);
+		if (typeof durableSessions.rebindWorkspace === "function") {
+			await durableSessions.rebindWorkspace(req, sessionId, targetWorkspaceId);
+		}
 		const files = transferWorkspaceFiles({ preview, sourceRoot, targetRoot, fileActions });
 		if (replica && requestTenant) {
-			await replica.setSessionBinding(requestTenant, sessionId, targetWorkspaceId);
 			await pushReplica(preview.sourceWorkspace.id);
 			await pushReplica(targetWorkspaceId);
 		}
@@ -1705,7 +1828,11 @@ export async function handleWorkspacesRoutes(
 		}
 		const ok = workspaceRegistry.bindSession(sessionId, workspaceId);
 		if (!ok) { json(res, 404, { error: "Workspace not found" }); return true; }
-		if (replica && requestTenant) await replica.setSessionBinding(requestTenant, sessionId, workspaceId);
+		if (replica) await replica.setSessionBinding(requestTenant, sessionId, workspaceId);
+		else await tenantStore.setSessionWorkspace(requestTenant, sessionId, workspaceId);
+		if (typeof durableSessions.rebindWorkspace === "function") {
+			await durableSessions.rebindWorkspace(req, sessionId, workspaceId);
+		}
 		json(res, 200, { sessionId, workspaceId });
 		return true;
 	}
