@@ -651,7 +651,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 						) : null}
 						<div className="min-w-0">
 							<h1 className="truncate text-base font-semibold tracking-tight text-[var(--inno-text)]">
-								InnoAgent Base
+								InnoAgent Chem
 							</h1>
 						</div>
 					</div>
